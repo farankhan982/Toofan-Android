@@ -1,0 +1,306 @@
+package com.farankhan.toofan
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+object ToofanBus {
+    var isRunning: Boolean = false
+    var onStatus: ((String) -> Unit)? = null
+    var onLog: ((String) -> Unit)? = null
+}
+
+class ToofanService : Service(), TextToSpeech.OnInitListener {
+
+    companion object {
+        const val CHANNEL_ID = "toofan_bg_channel"
+        const val NOTIF_ID = 1001
+        const val ACTION_STOP = "com.farankhan.toofan.STOP"
+        const val ACTION_TEXT_CMD = "com.farankhan.toofan.TEXT_CMD"
+        const val EXTRA_TEXT = "extra_text"
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private lateinit var prefs: ToofanPrefs
+    private lateinit var brain: ToofanBrain
+
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var isSpeaking = false
+    private var awaitingCommand = false
+    private var isDestroyed = false
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = ToofanPrefs(this)
+        brain = ToofanBrain(this)
+        tts = TextToSpeech(this, this)
+        createNotificationChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (intent?.action == ACTION_TEXT_CMD) {
+            val cmd = intent.getStringExtra(EXTRA_TEXT) ?: ""
+            if (cmd.isNotEmpty()) {
+                handleUserQuery(cmd)
+            }
+            return START_STICKY
+        }
+
+        startForegroundSafely()
+        ToofanBus.isRunning = true
+        notifyStatus("Listening in background (Say '${prefs.wakeWord}')")
+        scheduleListening(400L)
+        return START_STICKY
+    }
+
+    private fun startForegroundSafely() {
+        val notification = buildNotification("Say '${prefs.wakeWord}' anytime...")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } else {
+            startForeground(NOTIF_ID, notification)
+        }
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Toofan Background Listener",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Lightweight background listening for wake word Toofan"
+                setSound(null, null)
+            }
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(subtitle: String): Notification {
+        val openIntent = Intent(this, MainActivity::class.java)
+        val openPi = PendingIntent.getActivity(
+            this, 0, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val stopIntent = Intent(this, ToofanService::class.java).apply { action = ACTION_STOP }
+        val stopPi = PendingIntent.getService(
+            this, 1, stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("Toofan AI Active")
+            .setContentText(subtitle)
+            .setSmallIcon(R.drawable.ic_toofan)
+            .setContentIntent(openPi)
+            .setOngoing(true)
+            .setSilent(true)
+            .addAction(0, "Stop", stopPi)
+            .build()
+    }
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            val res = tts?.setLanguage(Locale("hi", "IN"))
+            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                tts?.setLanguage(Locale("en", "IN"))
+            }
+            tts?.setSpeechRate(1.03f)
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    isSpeaking = true
+                }
+
+                override fun onDone(utteranceId: String?) {
+                    isSpeaking = false
+                    if (!isDestroyed && ToofanBus.isRunning) {
+                        scheduleListening(500L)
+                    }
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    isSpeaking = false
+                    if (!isDestroyed && ToofanBus.isRunning) {
+                        scheduleListening(700L)
+                    }
+                }
+            })
+            ttsReady = true
+        }
+    }
+
+    private fun speak(text: String) {
+        ToofanBus.onLog?.invoke("Toofan: $text")
+        if (!prefs.voiceReplyEnabled || !ttsReady) {
+            if (ToofanBus.isRunning) scheduleListening(600L)
+            return
+        }
+        stopListening()
+        isSpeaking = true
+        val clean = text.replace(Regex("[*_`#]"), "").take(450)
+        tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "toofan_${System.currentTimeMillis()}")
+    }
+
+    private fun scheduleListening(delayMs: Long) {
+        mainHandler.removeCallbacks(listenRunnable)
+        if (!isDestroyed && !isSpeaking && ToofanBus.isRunning) {
+            mainHandler.postDelayed(listenRunnable, delayMs)
+        }
+    }
+
+    private val listenRunnable = Runnable {
+        if (!isDestroyed && !isSpeaking && ToofanBus.isRunning) {
+            startListening()
+        }
+    }
+
+    private fun stopListening() {
+        mainHandler.removeCallbacks(listenRunnable)
+        try {
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {}
+        speechRecognizer = null
+    }
+
+    private fun startListening() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            notifyStatus("Speech recognition unavailable on device")
+            return
+        }
+        stopListening()
+
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    val mode = if (awaitingCommand) "Listening for your command..." else "Background Ready (Say '${prefs.wakeWord}')"
+                    notifyStatus(mode)
+                }
+
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+
+                override fun onError(error: Int) {
+                    if (!isDestroyed && !isSpeaking && ToofanBus.isRunning) {
+                        val backoff = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1200L else 700L
+                        scheduleListening(backoff)
+                    }
+                }
+
+                override fun onResults(results: Bundle?) {
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val heard = matches?.firstOrNull()?.trim() ?: ""
+                    if (heard.isNotEmpty()) {
+                        processSpokenText(heard)
+                    } else {
+                        scheduleListening(600L)
+                    }
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+        }
+
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        try {
+            speechRecognizer?.startListening(intent)
+        } catch (_: Exception) {
+            scheduleListening(1200L)
+        }
+    }
+
+    private fun processSpokenText(heard: String) {
+        val low = heard.lowercase(Locale.ROOT)
+        val wake = prefs.wakeWord.lowercase(Locale.ROOT)
+        val wakeAliases = listOf(wake, "toofan", "tufan", "tu fan", "तूफान", "तूफ़ान")
+
+        val matchedWake = wakeAliases.firstOrNull { low.contains(it) }
+
+        if (awaitingCommand) {
+            awaitingCommand = false
+            handleUserQuery(heard)
+            return
+        }
+
+        if (matchedWake != null) {
+            val cleaned = heard.replace(Regex("(?i)${Regex.escape(matchedWake)}"), "").trim()
+            if (cleaned.length >= 2) {
+                handleUserQuery(cleaned)
+            } else {
+                awaitingCommand = true
+                ToofanBus.onLog?.invoke("You: $heard")
+                speak("Ji boliye?")
+            }
+        } else {
+            scheduleListening(600L)
+        }
+    }
+
+    private fun handleUserQuery(query: String) {
+        ToofanBus.onLog?.invoke("You: $query")
+        notifyStatus("Thinking...")
+        stopListening()
+        serviceScope.launch {
+            val reply = brain.processCommand(query)
+            speak(reply)
+        }
+    }
+
+    private fun notifyStatus(text: String) {
+        ToofanBus.onStatus?.invoke(text)
+    }
+
+    override fun onDestroy() {
+        isDestroyed = true
+        ToofanBus.isRunning = false
+        notifyStatus("Background Service: OFF")
+        stopListening()
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Exception) {}
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+}
