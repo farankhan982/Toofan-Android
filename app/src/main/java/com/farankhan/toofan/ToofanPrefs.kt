@@ -7,6 +7,10 @@ import org.json.JSONObject
 class ToofanPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("toofan_ai_prefs", Context.MODE_PRIVATE)
 
+    var userName: String
+        get() = prefs.getString("user_name", "") ?: ""
+        set(value) = prefs.edit().putString("user_name", value.trim()).apply()
+
     var geminiApiKey: String
         get() = prefs.getString("gemini_api_key", "") ?: ""
         set(value) = prefs.edit().putString("gemini_api_key", value.trim()).apply()

@@ -146,11 +146,8 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            val res = tts?.setLanguage(Locale("hi", "IN"))
-            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                tts?.setLanguage(Locale("en", "IN"))
-            }
-            tts?.setSpeechRate(1.02f)
+            tts?.setLanguage(Locale("hi", "IN"))
+            tts?.setSpeechRate(1.0f)
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
                     isSpeaking = true
@@ -182,6 +179,20 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun sanitizeForSpeech(raw: String): String {
+        return raw
+            .replace(Regex("[*_`#]"), "")
+            .replace(Regex("\\bAPI\\b", RegexOption.IGNORE_CASE), "A P I")
+            .replace(Regex("\\bAI\\b", RegexOption.IGNORE_CASE), "A I")
+            .replace(Regex("\\bPDF\\b", RegexOption.IGNORE_CASE), "P D F")
+            .replace(Regex("\\bOTP\\b", RegexOption.IGNORE_CASE), "O T P")
+            .replace(Regex("\\bAPK\\b", RegexOption.IGNORE_CASE), "A P K")
+            .replace(Regex("\\bURL\\b", RegexOption.IGNORE_CASE), "U R L")
+            .replace(Regex("\\bCPU\\b", RegexOption.IGNORE_CASE), "C P U")
+            .replace(Regex("\\bWiFi\\b", RegexOption.IGNORE_CASE), "Wi Fi")
+            .take(450)
+    }
+
     private fun speak(text: String) {
         ToofanBus.onLog?.invoke("Toofan: $text")
         if (!prefs.voiceReplyEnabled || !ttsReady) {
@@ -193,7 +204,16 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
         ToofanBus.isSpeaking = true
         notifyStatus("SPEAKING • TAP ORB TO STOP")
         ToofanBus.onOrbState?.invoke(ToofanOrbView.OrbState.SPEAKING)
-        val clean = text.replace(Regex("[*_`#]"), "").take(450)
+
+        // Auto-switch TTS Voice: Devanagari -> Hindi (hi-IN), English -> Indian English (en-IN)
+        val hasHindi = Regex("[\\u0900-\\u097F]").containsMatchIn(text)
+        val targetLocale = if (hasHindi) Locale("hi", "IN") else Locale("en", "IN")
+        val res = tts?.setLanguage(targetLocale)
+        if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+            tts?.setLanguage(Locale.US)
+        }
+
+        val clean = sanitizeForSpeech(text)
         tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "toofan_${System.currentTimeMillis()}")
     }
 
@@ -232,7 +252,7 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     if (isInConversation()) {
-                        notifyStatus("LISTENING • SEEDHA BOLO...")
+                        notifyStatus("LISTENING • SPEAK DIRECTLY...")
                         ToofanBus.onOrbState?.invoke(ToofanOrbView.OrbState.LISTENING)
                     } else {
                         notifyStatus("ACTIVE • SAY '${prefs.wakeWord.uppercase()}'")
@@ -286,10 +306,10 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
         val wakeAliases = listOf(wake, "toofan", "tufan", "tu fan", "तूफान", "तूफ़ान")
         val matchedWake = wakeAliases.firstOrNull { low.contains(it) }
 
-        if (isInConversation() && (low == "bye" || low.contains("sleep") || low.contains("chup ho ja") || low.contains("shant ho ja"))) {
+        if (isInConversation() && (low == "bye" || low.contains("sleep") || low.contains("chup ho ja") || low.contains("shant ho ja") || low.contains("बाय"))) {
             conversationActiveUntil = 0L
             ToofanBus.onLog?.invoke("You: $heard")
-            speak("Theek hai, standby par ja raha hoon. Zaroorat ho toh Toofan bolna.")
+            speak("ठीक है, मैं स्टैंडबाय पर जा रहा हूँ। ज़रूरत हो तो तूफ़ान बोलना।")
             return
         }
 
@@ -309,7 +329,9 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
                 handleUserQuery(cleaned)
             } else {
                 ToofanBus.onLog?.invoke("You: $heard")
-                speak("Haan bhai, bolo kya kaam hai?")
+                val name = prefs.userName
+                val greet = if (name.isNotEmpty()) "जी $name, बताइए क्या काम है?" else "जी, बताइए क्या काम है?"
+                speak(greet)
             }
         } else {
             scheduleListening(600L)

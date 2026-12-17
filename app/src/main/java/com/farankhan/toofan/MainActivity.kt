@@ -3,6 +3,8 @@ package com.farankhan.toofan
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -61,6 +63,19 @@ class MainActivity : AppCompatActivity() {
         val btnBattery: Button = findViewById(R.id.btnBattery)
         val btnClearLog: Button = findViewById(R.id.btnClearLog)
 
+        // Apply sleek Glass-and-Gold JARVIS rounded pill styling
+        styleGlassPill(btnContacts, Color.parseColor("#26FFB703"), Color.parseColor("#80FFB703"), 24f)
+        styleGlassPill(btnSettings, Color.parseColor("#26FFB703"), Color.parseColor("#80FFB703"), 24f)
+        styleGlassPill(btnToggleChat, Color.parseColor("#26FFB703"), Color.parseColor("#80FFB703"), 24f)
+        styleGlassPill(btnBattery, Color.parseColor("#26FFB703"), Color.parseColor("#80FFB703"), 24f)
+        styleGlassPill(btnClearLog, Color.parseColor("#26FB8500"), Color.parseColor("#80FB8500"), 18f)
+        styleGlassPill(chatDrawer, Color.parseColor("#DE0B0804"), Color.parseColor("#66FFB703"), 20f)
+        styleGlassPill(etCommand, Color.parseColor("#E616110A"), Color.parseColor("#66FFB703"), 24f)
+        styleGlassPill(btnSend, Color.parseColor("#D97706"), Color.parseColor("#FFB703"), 24f)
+
+        val greetingName = prefs.userName.ifEmpty { "दोस्त" }
+        tvChatLog.text = "Toofan: नमस्ते $greetingName! गोल्डन ऑर्ब पर टैप करें और 'तूफ़ान' बोलकर हिंदी या इंग्लिश में बात करें।\n"
+
         ToofanBus.onStatus = { status ->
             runOnUiThread {
                 tvStatus.text = status
@@ -78,7 +93,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Tap Golden Orb: if speaking -> stop speech; else start/stop listening!
         orbTapZone.setOnClickListener {
             if (ToofanBus.isSpeaking) {
                 val stopSpeech = Intent(this, ToofanService::class.java).apply {
@@ -133,7 +147,7 @@ class MainActivity : AppCompatActivity() {
         btnContacts.setOnClickListener { showContactsDialog() }
         btnClearLog.setOnClickListener {
             ToofanBrain.clearMemory()
-            tvChatLog.text = "Toofan: Chat aur memory clear ho gayi.\n"
+            tvChatLog.text = "Toofan: चैट और मेमोरी साफ़ कर दी गई है।\n"
         }
         btnBattery.setOnClickListener {
             try {
@@ -147,6 +161,18 @@ class MainActivity : AppCompatActivity() {
 
         syncToggleButton()
         orbView.setOrbState(if (ToofanBus.isRunning) ToofanOrbView.OrbState.STANDBY else ToofanOrbView.OrbState.OFF)
+    }
+
+    private fun styleGlassPill(view: View, fillColor: Int, strokeColor: Int, radiusDp: Float) {
+        val density = resources.displayMetrics.density
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusDp * density
+            setColor(fillColor)
+            setStroke((1.2f * density).toInt().coerceAtLeast(1), strokeColor)
+        }
+        view.backgroundTintList = null
+        view.background = bg
     }
 
     private fun toggleListening() {
@@ -169,10 +195,10 @@ class MainActivity : AppCompatActivity() {
     private fun syncToggleButton() {
         if (ToofanBus.isRunning) {
             btnToggleService.text = "Stop Mic"
-            btnToggleService.backgroundTintList = ContextCompat.getColorStateList(this, android.R.color.holo_red_dark)
+            styleGlassPill(btnToggleService, Color.parseColor("#B91C1C"), Color.parseColor("#F87171"), 24f)
         } else {
             btnToggleService.text = "Start Mic"
-            btnToggleService.backgroundTintList = ContextCompat.getColorStateList(this, android.R.color.holo_orange_dark)
+            styleGlassPill(btnToggleService, Color.parseColor("#D97706"), Color.parseColor("#FDE68A"), 24f)
         }
     }
 
@@ -225,6 +251,10 @@ class MainActivity : AppCompatActivity() {
             setPadding(48, 24, 48, 12)
         }
 
+        val etUserName = EditText(this).apply {
+            hint = "Your Name (e.g. Faran / Rahul)"
+            setText(prefs.userName)
+        }
         val etGemini = EditText(this).apply {
             hint = "Gemini API Key (AIza...)"
             setText(prefs.geminiApiKey)
@@ -246,6 +276,7 @@ class MainActivity : AppCompatActivity() {
             isChecked = prefs.voiceReplyEnabled
         }
 
+        layout.addView(etUserName)
         layout.addView(etGemini)
         layout.addView(etGroq)
         layout.addView(etCity)
@@ -253,9 +284,10 @@ class MainActivity : AppCompatActivity() {
         layout.addView(cbVoice)
 
         AlertDialog.Builder(this)
-            .setTitle("Toofan Settings")
+            .setTitle("Toofan Settings (Built by Faran Khan)")
             .setView(layout)
             .setPositiveButton("Save") { _, _ ->
+                prefs.userName = etUserName.text.toString()
                 prefs.geminiApiKey = etGemini.text.toString()
                 prefs.groqApiKey = etGroq.text.toString()
                 prefs.defaultCity = etCity.text.toString()

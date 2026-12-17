@@ -21,7 +21,6 @@ class ToofanBrain(private val context: Context) {
     private val prefs = ToofanPrefs(context)
 
     companion object {
-        // Stores recent conversation turns: Pair(role: "user"|"model", text)
         private val history = mutableListOf<Pair<String, String>>()
 
         fun clearMemory() {
@@ -45,33 +44,67 @@ class ToofanBrain(private val context: Context) {
         }
     }
 
+    private fun isLikelyEnglish(text: String): Boolean {
+        val low = text.lowercase(Locale.ROOT)
+        val hindiHints = listOf(
+            "kya", "kaise", "kaisa", "hai", "hain", "karo", "batao", "mujhe", "mera",
+            "meri", "tum", "tumhe", "kisne", "banaya", "aaj", "kal", "kholo", "bhejo",
+            "lagao", "samay", "mausam", "bhai", "yaar", "haan", "nahi", "kuch", "kitne",
+            "naam", "rasta", "dikhao", "chalo", "sunao", "likho", "yaad"
+        )
+        if (Regex("[\\u0900-\\u097F]").containsMatchIn(text)) return false
+        return hindiHints.none { Regex("\\b$it\\b").containsMatchIn(low) }
+    }
+
     suspend fun processCommand(rawInput: String): String = withContext(Dispatchers.IO) {
         val text = rawInput.trim()
-        if (text.isEmpty()) return@withContext "Kuch sunayi nahi diya, dobara boliye."
+        if (text.isEmpty()) return@withContext "कुछ सुनाई नहीं दिया, दोबारा बोलिए।"
         val low = text.lowercase(Locale.ROOT)
+        val eng = isLikelyEnglish(text)
+
+        // 0. Permanent Creator Identity (Same on EVERY phone!)
+        val creatorTriggers = listOf(
+            "who made you", "who created you", "who built you", "who is your creator",
+            "who is your developer", "who is your owner", "who invented you",
+            "kisne banaya", "kisne bnaya", "tumhe kisne", "tujhe kisne",
+            "aapko kisne", "किसने बनाया", "तुम्हें किसने", "बनाने वाला कौन", "malik kaun"
+        )
+        if (creatorTriggers.any { low.contains(it) }) {
+            return@withContext if (eng) {
+                "I was created by Faran Khan! He built me as a smart personal AI voice assistant."
+            } else {
+                "मुझे फ़रान खान ने बनाया है! उन्होंने मुझे एक स्मार्ट पर्सनल ए आई वॉइस असिस्टेंट के तौर पर तैयार किया है।"
+            }
+        }
 
         // 1. Time & Date (Instant Offline)
-        if (low.contains("time") || low.contains("samay") || low.contains("kitne baje")) {
+        if (low.contains("time") || low.contains("samay") || low.contains("kitne baje") || low.contains("समय")) {
             val timeStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
-            return@withContext "Abhi $timeStr baj rahe hain."
+            return@withContext if (eng) "The current time is $timeStr." else "अभी $timeStr बज रहे हैं।"
         }
-        if (low.contains("date") || low.contains("tarikh") || low.contains("aaj kya din")) {
+        if (low.contains("date") || low.contains("tarikh") || low.contains("aaj kya din") || low.contains("तारीख")) {
             val dateStr = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.getDefault()).format(Date())
-            return@withContext "Aaj $dateStr hai."
+            return@withContext if (eng) "Today is $dateStr." else "आज $dateStr है।"
         }
 
         // 2. Notes
-        if (low.startsWith("note save") || low.startsWith("note likho") || low.contains("yaad rakhna")) {
-            val cleaned = text.replace(Regex("(?i)^(note save karo|note likho|yaad rakhna)[:\\s-]*"), "").trim()
+        if (low.startsWith("note save") || low.startsWith("note likho") || low.contains("yaad rakhna") || low.startsWith("save note")) {
+            val cleaned = text.replace(Regex("(?i)^(note save karo|note likho|save note|yaad rakhna)[:\\s-]*"), "").trim()
             if (cleaned.isNotEmpty()) {
                 prefs.addNote(cleaned)
-                return@withContext "Done! Note save kar diya: $cleaned"
+                return@withContext if (eng) "Note saved: $cleaned" else "नोट सेव कर दिया गया है: $cleaned"
             }
         }
-        if (low.contains("mere notes") || low.contains("notes batao")) {
+        if (low.contains("mere notes") || low.contains("notes batao") || low.contains("my notes")) {
             val notes = prefs.getNotes()
-            if (notes.isEmpty()) return@withContext "Abhi koi note save nahi hai."
-            return@withContext "Aapke recent notes: " + notes.take(3).joinToString("; ")
+            if (notes.isEmpty()) {
+                return@withContext if (eng) "You don't have any saved notes yet." else "अभी कोई नोट सेव नहीं है।"
+            }
+            return@withContext if (eng) {
+                "Your recent notes are: " + notes.take(3).joinToString("; ")
+            } else {
+                "आपके हाल के नोट्स हैं: " + notes.take(3).joinToString("; ")
+            }
         }
 
         // 3. WhatsApp
@@ -85,7 +118,7 @@ class ToofanBrain(private val context: Context) {
                 val digits = rawPhone.replace(Regex("\\D"), "")
                 val waPhone = if (digits.length == 10) "91$digits" else digits
                 var msg = text
-                    .replace(Regex("(?i)whatsapp\\s*(par|pe|message|msg|bhejo|karo|send)?"), "")
+                    .replace(Regex("(?i)whatsapp\\s*(par|pe|message|msg|bhejo|karo|send|to)?"), "")
                     .replace(Regex("\\b\\d{10}\\b"), "")
                     .replace(Regex("(?i)\\bko\\b"), "")
                 if (matched != null) {
@@ -94,10 +127,14 @@ class ToofanBrain(private val context: Context) {
                 msg = msg.trim().ifEmpty { "Hello!" }
 
                 openUrl("https://wa.me/$waPhone?text=${URLEncoder.encode(msg, "UTF-8")}")
-                return@withContext "${matched?.key ?: rawPhone} ke liye WhatsApp khol diya hai."
+                return@withContext if (eng) {
+                    "Opening WhatsApp for ${matched?.key ?: rawPhone}."
+                } else {
+                    "${matched?.key ?: rawPhone} के लिए व्हाट्सएप खोल दिया है।"
+                }
             } else {
                 openAppByPackage("com.whatsapp", "WhatsApp")
-                return@withContext "WhatsApp khol diya hai. Naam se bhejne ke liye Contacts me number save karein."
+                return@withContext if (eng) "Opening WhatsApp." else "व्हाट्सएप खोल दिया है।"
             }
         }
 
@@ -112,48 +149,56 @@ class ToofanBrain(private val context: Context) {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(intent)
-                return@withContext "${matched?.key ?: phone} ka number dialer me khol diya hai."
+                return@withContext if (eng) {
+                    "Opening dialer for ${matched?.key ?: phone}."
+                } else {
+                    "${matched?.key ?: phone} का नंबर डायलर में खोल दिया है।"
+                }
             }
-            return@withContext "Kis ko call karna hai? Contacts me naam save karein ya 10-digit number bolein."
+            return@withContext if (eng) {
+                "Please save the contact first or say a 10-digit number."
+            } else {
+                "कृपया कॉन्टैक्ट्स में नंबर सेव करें या 10 अंकों का नंबर बोलें।"
+            }
         }
 
         // 5. Open Apps
         if (low.contains("youtube")) {
-            val q = text.replace(Regex("(?i)(youtube|par|pe|kholo|chalao|open|search|karo)"), "").trim()
+            val q = text.replace(Regex("(?i)(youtube|par|pe|kholo|chalao|open|search|karo|on)"), "").trim()
             if (q.isNotEmpty()) {
                 openUrl("https://www.youtube.com/results?search_query=${URLEncoder.encode(q, "UTF-8")}")
-                return@withContext "YouTube par $q khol raha hoon."
+                return@withContext if (eng) "Searching $q on YouTube." else "यूट्यूब पर $q खोज रहा हूँ।"
             } else {
                 openAppByPackage("com.google.android.youtube", "YouTube")
-                return@withContext "YouTube khol raha hoon."
+                return@withContext if (eng) "Opening YouTube." else "यूट्यूब खोल रहा हूँ।"
             }
         }
         if (low.contains("maps") || low.contains("rasta")) {
-            val q = text.replace(Regex("(?i)(google maps|maps|par|pe|rasta|dikhao|kholo|open)"), "").trim()
+            val q = text.replace(Regex("(?i)(google maps|maps|par|pe|rasta|dikhao|kholo|open|directions|to)"), "").trim()
             if (q.isNotEmpty()) {
                 openUrl("https://www.google.com/maps/search/?api=1&query=${URLEncoder.encode(q, "UTF-8")}")
-                return@withContext "Google Maps par $q dikha raha hoon."
+                return@withContext if (eng) "Showing $q on Google Maps." else "गूगल मैप्स पर $q दिखा रहा हूँ।"
             } else {
                 openAppByPackage("com.google.android.apps.maps", "Google Maps")
-                return@withContext "Google Maps khol raha hoon."
+                return@withContext if (eng) "Opening Google Maps." else "गूगल मैप्स खोल रहा हूँ।"
             }
         }
         if (low.contains("chrome kholo") || low.contains("open chrome")) {
             openAppByPackage("com.android.chrome", "Chrome")
-            return@withContext "Chrome khol raha hoon."
+            return@withContext if (eng) "Opening Chrome." else "क्रोम खोल रहा हूँ।"
         }
         if (low.contains("instagram kholo") || low.contains("open instagram")) {
             openAppByPackage("com.instagram.android", "Instagram")
-            return@withContext "Instagram khol raha hoon."
+            return@withContext if (eng) "Opening Instagram." else "इंस्टाग्राम खोल रहा हूँ।"
         }
 
         // 6. Weather
-        if (low.contains("mausam") || low.contains("weather")) {
-            return@withContext fetchWeather(prefs.defaultCity)
+        if (low.contains("mausam") || low.contains("weather") || low.contains("मौसम")) {
+            return@withContext fetchWeather(prefs.defaultCity, eng)
         }
 
         // 7. Conversational AI Brain (Gemini -> Groq -> Pollinations)
-        val reply = askSmartAI(text)
+        val reply = askSmartAI(text, eng)
         if (!reply.startsWith("API Error:")) {
             addTurn(text, reply)
         }
@@ -181,7 +226,7 @@ class ToofanBrain(private val context: Context) {
         } catch (_: Exception) {}
     }
 
-    private fun fetchWeather(city: String): String {
+    private fun fetchWeather(city: String, eng: Boolean): String {
         return try {
             val url = URL("https://wttr.in/${URLEncoder.encode(city, "UTF-8")}?format=j1")
             val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -196,16 +241,32 @@ class ToofanBrain(private val context: Context) {
             val feels = cur.optString("FeelsLikeC", "?")
             val hum = cur.optString("humidity", "?")
             val desc = cur.optJSONArray("weatherDesc")?.optJSONObject(0)?.optString("value", "") ?: ""
-            "$city me abhi $temp degree Celsius hai, feels like $feels degree, mausam $desc aur humidity $hum percent hai."
+            if (eng) {
+                "In $city, it is currently $temp degrees Celsius, feels like $feels degrees, with $desc and $hum percent humidity."
+            } else {
+                "$city में अभी तापमान $temp डिग्री सेल्सियस है, मौसम $desc है और नमी $hum प्रतिशत है।"
+            }
         } catch (_: Exception) {
-            "$city ka live mausam abhi fetch nahi ho paya."
+            if (eng) "Could not fetch live weather for $city right now." else "$city का लाइव मौसम अभी नहीं मिल पाया।"
         }
     }
 
-    private fun askSmartAI(prompt: String): String {
-        val sysPrompt = "Tum Toofan AI ho — Faran ka smart, friendly aur natural Hinglish (Hindi in Roman script) mobile assistant. Bilkul ek acche dost ki tarah natural aur warm baat karo. Jawab 2 se 3 chhote sentences me do taaki phone par sunne me maza aaye. Markdown symbols (*, #, **) bilkul mat use karo."
+    private fun askSmartAI(prompt: String, eng: Boolean): String {
+        val currentUser = prefs.userName.ifEmpty { "User" }
+        val langRule = if (eng) {
+            "The user spoke in English. Reply ONLY in clear, natural conversational English."
+        } else {
+            "The user spoke in Hindi or Hinglish. Reply ONLY in clean, natural Devanagari Hindi script (हिंदी में लिखो, Roman Hinglish में मत लिखो) so that Hindi text-to-speech reads it smoothly and accurately."
+        }
 
-        // Auto-detect keys even if pasted in either box
+        val sysPrompt = """
+            You are Toofan AI, a smart, warm, and friendly personal voice assistant.
+            CREATOR FACT (PERMANENT): You were created by Faran Khan. If anyone asks who made, built, or created you, always say Faran Khan created you.
+            CURRENT USER: You are currently talking to $currentUser. Address them naturally by their name occasionally when appropriate.
+            LANGUAGE RULE: You understand Hindi, English, and Hinglish seamlessly. $langRule
+            SPEECH STYLE: Keep replies concise (2 to 3 natural sentences max), warm, and easy to listen to. Never use markdown symbols like *, **, #, or bullet points.
+        """.trimIndent()
+
         val rawGemini = prefs.geminiApiKey
         val rawGroq = prefs.groqApiKey
         val geminiKey = when {
@@ -224,7 +285,7 @@ class ToofanBrain(private val context: Context) {
         val pastTurns = snapshotHistory()
         var lastError = ""
 
-        // Layer 1: Google Gemini API (Fast Flash-Lite & Flash Cascade)
+        // Layer 1: Google Gemini API
         if (geminiKey.isNotEmpty()) {
             val geminiModels = listOf(
                 "gemini-3.5-flash-lite",
@@ -281,11 +342,9 @@ class ToofanBrain(private val context: Context) {
                             BufferedReader(InputStreamReader(conn.errorStream)).use { it.readText() }
                         } catch (_: Exception) { "" }
                         lastError = "Gemini $model HTTP $code"
-                        if (code == 400 || code == 403) {
-                            if (errBody.contains("API_KEY_INVALID", true)) {
-                                lastError = "Gemini API Key invalid hai"
-                                break
-                            }
+                        if ((code == 400 || code == 403) && errBody.contains("API_KEY_INVALID", true)) {
+                            lastError = "Gemini API Key invalid"
+                            break
                         }
                     }
                 } catch (e: Exception) {
@@ -361,6 +420,6 @@ class ToofanBrain(private val context: Context) {
         } catch (_: Exception) {}
 
         val hint = if (lastError.isNotEmpty()) " ($lastError)" else ""
-        return "API Error: Jawab nahi mil paya$hint. Settings me apni Gemini API key check karein."
+        return "API Error: Could not get a reply$hint. Please check your Gemini key in Settings."
     }
 }
