@@ -103,7 +103,8 @@ class MainActivity : AppCompatActivity() {
         btnSettings.setOnClickListener { showSettingsDialog() }
         btnContacts.setOnClickListener { showContactsDialog() }
         btnClearLog.setOnClickListener {
-            tvChatLog.text = "Toofan: Chat clear ho gaya.\n"
+            ToofanBrain.clearMemory()
+            tvChatLog.text = "Toofan: Chat aur memory clear ho gayi.\n"
         }
         btnBattery.setOnClickListener {
             try {
@@ -181,6 +182,14 @@ class MainActivity : AppCompatActivity() {
             setPadding(48, 24, 48, 12)
         }
 
+        val etGemini = EditText(this).apply {
+            hint = "Gemini API Key (AIza...)"
+            setText(prefs.geminiApiKey)
+        }
+        val etGroq = EditText(this).apply {
+            hint = "Groq API Key (Optional - gsk_...)"
+            setText(prefs.groqApiKey)
+        }
         val etCity = EditText(this).apply {
             hint = "Default City (e.g. Ambala)"
             setText(prefs.defaultCity)
@@ -189,27 +198,25 @@ class MainActivity : AppCompatActivity() {
             hint = "Wake Word (e.g. toofan)"
             setText(prefs.wakeWord)
         }
-        val etGroq = EditText(this).apply {
-            hint = "Groq API Key (Optional - gsk_...)"
-            setText(prefs.groqApiKey)
-        }
         val cbVoice = CheckBox(this).apply {
             text = "Voice Reply Enabled (Bolkar jawab do)"
             isChecked = prefs.voiceReplyEnabled
         }
 
+        layout.addView(etGemini)
+        layout.addView(etGroq)
         layout.addView(etCity)
         layout.addView(etWake)
-        layout.addView(etGroq)
         layout.addView(cbVoice)
 
         AlertDialog.Builder(this)
             .setTitle("Toofan Settings")
             .setView(layout)
             .setPositiveButton("Save") { _, _ ->
+                prefs.geminiApiKey = etGemini.text.toString()
+                prefs.groqApiKey = etGroq.text.toString()
                 prefs.defaultCity = etCity.text.toString()
                 prefs.wakeWord = etWake.text.toString()
-                prefs.groqApiKey = etGroq.text.toString()
                 prefs.voiceReplyEnabled = cbVoice.isChecked
                 syncToggleButton()
                 Toast.makeText(this, "Settings saved!", Toast.LENGTH_SHORT).show()

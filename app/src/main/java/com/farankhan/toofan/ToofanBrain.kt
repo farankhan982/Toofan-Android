@@ -20,15 +20,40 @@ import java.util.Locale
 class ToofanBrain(private val context: Context) {
     private val prefs = ToofanPrefs(context)
 
+    companion object {
+        // Stores recent conversation turns: Pair(role: "user"|"model", text)
+        private val history = mutableListOf<Pair<String, String>>()
+
+        fun clearMemory() {
+            synchronized(history) {
+                history.clear()
+            }
+        }
+
+        private fun addTurn(userMsg: String, aiMsg: String) {
+            synchronized(history) {
+                history.add("user" to userMsg)
+                history.add("model" to aiMsg)
+                while (history.size > 10) {
+                    history.removeAt(0)
+                }
+            }
+        }
+
+        private fun snapshotHistory(): List<Pair<String, String>> {
+            return synchronized(history) { history.toList() }
+        }
+    }
+
     suspend fun processCommand(rawInput: String): String = withContext(Dispatchers.IO) {
         val text = rawInput.trim()
-        if (text.isEmpty()) return@withContext "Kuch samajh nahi aaya, dobara boliye."
+        if (text.isEmpty()) return@withContext "Kuch sunayi nahi diya, dobara boliye."
         val low = text.lowercase(Locale.ROOT)
 
         // 1. Time & Date (Instant Offline)
         if (low.contains("time") || low.contains("samay") || low.contains("kitne baje")) {
             val timeStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
-            return@withContext "Abhi samay $timeStr ho raha hai."
+            return@withContext "Abhi $timeStr baj rahe hain."
         }
         if (low.contains("date") || low.contains("tarikh") || low.contains("aaj kya din")) {
             val dateStr = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.getDefault()).format(Date())
@@ -40,7 +65,7 @@ class ToofanBrain(private val context: Context) {
             val cleaned = text.replace(Regex("(?i)^(note save karo|note likho|yaad rakhna)[:\\s-]*"), "").trim()
             if (cleaned.isNotEmpty()) {
                 prefs.addNote(cleaned)
-                return@withContext "Note save kar diya: $cleaned"
+                return@withContext "Done! Note save kar diya: $cleaned"
             }
         }
         if (low.contains("mere notes") || low.contains("notes batao")) {
@@ -68,8 +93,7 @@ class ToofanBrain(private val context: Context) {
                 }
                 msg = msg.trim().ifEmpty { "Hello!" }
 
-                val url = "https://wa.me/$waPhone?text=${URLEncoder.encode(msg, "UTF-8")}"
-                openUrl(url)
+                openUrl("https://wa.me/$waPhone?text=${URLEncoder.encode(msg, "UTF-8")}")
                 return@withContext "${matched?.key ?: rawPhone} ke liye WhatsApp khol diya hai."
             } else {
                 openAppByPackage("com.whatsapp", "WhatsApp")
@@ -77,7 +101,7 @@ class ToofanBrain(private val context: Context) {
             }
         }
 
-        // 4. Phone Call (Opens Dialer safely)
+        // 4. Phone Call
         if (low.contains("call lagao") || low.contains("call karo") || low.startsWith("call ")) {
             val contacts = prefs.getContacts()
             val matched = contacts.entries.firstOrNull { low.contains(it.key.lowercase(Locale.ROOT)) }
@@ -93,12 +117,12 @@ class ToofanBrain(private val context: Context) {
             return@withContext "Kis ko call karna hai? Contacts me naam save karein ya 10-digit number bolein."
         }
 
-        // 5. Open Apps (YouTube, Maps, Chrome, Instagram)
+        // 5. Open Apps
         if (low.contains("youtube")) {
             val q = text.replace(Regex("(?i)(youtube|par|pe|kholo|chalao|open|search|karo)"), "").trim()
             if (q.isNotEmpty()) {
                 openUrl("https://www.youtube.com/results?search_query=${URLEncoder.encode(q, "UTF-8")}")
-                return@withContext "YouTube par $q search kar raha hoon."
+                return@withContext "YouTube par $q khol raha hoon."
             } else {
                 openAppByPackage("com.google.android.youtube", "YouTube")
                 return@withContext "YouTube khol raha hoon."
@@ -128,8 +152,12 @@ class ToofanBrain(private val context: Context) {
             return@withContext fetchWeather(prefs.defaultCity)
         }
 
-        // 7. AI Brain (Groq -> Free Pollinations Fallback)
-        return@withContext askSmartAI(text)
+        // 7. Conversational AI Brain (Gemini -> Groq -> Pollinations)
+        val reply = askSmartAI(text)
+        if (!reply.startsWith("API Error:")) {
+            addTurn(text, reply)
+        }
+        return@withContext reply
     }
 
     private fun openUrl(url: String) {
@@ -168,58 +196,162 @@ class ToofanBrain(private val context: Context) {
             val feels = cur.optString("FeelsLikeC", "?")
             val hum = cur.optString("humidity", "?")
             val desc = cur.optJSONArray("weatherDesc")?.optJSONObject(0)?.optString("value", "") ?: ""
-            "$city me abhi temperature $temp degree Celsius hai, feels like $feels degree, mausam $desc aur humidity $hum percent hai."
+            "$city me abhi $temp degree Celsius hai, feels like $feels degree, mausam $desc aur humidity $hum percent hai."
         } catch (_: Exception) {
-            "$city ka live mausam abhi nahi mil paya, thodi der baad try karein."
+            "$city ka live mausam abhi fetch nahi ho paya."
         }
     }
 
     private fun askSmartAI(prompt: String): String {
-        val sysPrompt = "Tum Toofan AI ho, ek fast aur helpful Hinglish (Hindi in Roman script) Android phone assistant. Jawab chhota aur crisp do (2 se 3 lines max) taaki sunne me accha lage."
-        val groqKey = prefs.groqApiKey
+        val sysPrompt = "Tum Toofan AI ho — Faran ka smart, friendly aur natural Hinglish (Hindi in Roman script) mobile assistant. Bilkul ek acche dost ki tarah natural aur warm baat karo. Jawab 2 se 3 chhote sentences me do taaki phone par sunne me maza aaye. Markdown symbols (*, #, **) bilkul mat use karo."
 
-        // Layer 1: Groq Cloud AI
-        if (groqKey.isNotEmpty()) {
-            try {
-                val url = URL("https://api.groq.com/openai/v1/chat/completions")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    doOutput = true
-                    connectTimeout = 12000
-                    readTimeout = 15000
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("Authorization", "Bearer $groqKey")
-                }
-                val payload = JSONObject().apply {
-                    put("model", "llama-3.3-70b-versatile")
-                    put("max_tokens", 200)
-                    put("temperature", 0.6)
-                    put("messages", JSONArray().apply {
-                        put(JSONObject().put("role", "system").put("content", sysPrompt))
-                        put(JSONObject().put("role", "user").put("content", prompt))
-                    })
-                }
-                OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
-                if (conn.responseCode in 200..299) {
-                    val resp = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-                    val content = JSONObject(resp)
-                        .getJSONArray("choices")
-                        .getJSONObject(0)
-                        .getJSONObject("message")
-                        .optString("content", "")
-                        .trim()
-                    if (content.isNotEmpty()) return content
-                }
-            } catch (_: Exception) {}
+        // Auto-detect keys even if pasted in either box
+        val rawGemini = prefs.geminiApiKey
+        val rawGroq = prefs.groqApiKey
+        val geminiKey = when {
+            rawGemini.startsWith("AIza") -> rawGemini
+            rawGroq.startsWith("AIza") -> rawGroq
+            rawGemini.isNotEmpty() && !rawGemini.startsWith("gsk_") -> rawGemini
+            else -> ""
+        }
+        val groqKey = when {
+            rawGroq.startsWith("gsk_") -> rawGroq
+            rawGemini.startsWith("gsk_") -> rawGemini
+            rawGroq.isNotEmpty() && !rawGroq.startsWith("AIza") -> rawGroq
+            else -> ""
         }
 
-        // Layer 2: Keyless Pollinations AI Fallback
+        val pastTurns = snapshotHistory()
+        var lastError = ""
+
+        // Layer 1: Google Gemini API (Fast Flash-Lite & Flash Cascade)
+        if (geminiKey.isNotEmpty()) {
+            val geminiModels = listOf(
+                "gemini-3.5-flash-lite",
+                "gemini-2.5-flash-lite",
+                "gemini-3.8-flash",
+                "gemini-4-hydrogen"
+            )
+            for (model in geminiModels) {
+                try {
+                    val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${URLEncoder.encode(geminiKey, "UTF-8")}")
+                    val conn = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        doOutput = true
+                        connectTimeout = 12000
+                        readTimeout = 15000
+                        setRequestProperty("Content-Type", "application/json")
+                    }
+
+                    val contents = JSONArray()
+                    for ((role, msg) in pastTurns) {
+                        contents.put(
+                            JSONObject()
+                                .put("role", role)
+                                .put("parts", JSONArray().put(JSONObject().put("text", msg)))
+                        )
+                    }
+                    contents.put(
+                        JSONObject()
+                            .put("role", "user")
+                            .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                    )
+
+                    val payload = JSONObject().apply {
+                        put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysPrompt))))
+                        put("contents", contents)
+                    }
+
+                    OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+                    val code = conn.responseCode
+                    if (code in 200..299) {
+                        val resp = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                        val textOut = JSONObject(resp)
+                            .optJSONArray("candidates")
+                            ?.optJSONObject(0)
+                            ?.optJSONObject("content")
+                            ?.optJSONArray("parts")
+                            ?.optJSONObject(0)
+                            ?.optString("text", "")
+                            ?.trim()
+                            ?: ""
+                        if (textOut.isNotEmpty()) return textOut
+                    } else {
+                        val errBody = try {
+                            BufferedReader(InputStreamReader(conn.errorStream)).use { it.readText() }
+                        } catch (_: Exception) { "" }
+                        lastError = "Gemini $model HTTP $code"
+                        if (code == 400 || code == 403) {
+                            if (errBody.contains("API_KEY_INVALID", true)) {
+                                lastError = "Gemini API Key invalid hai"
+                                break
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    lastError = "Gemini error: ${e.javaClass.simpleName}"
+                }
+            }
+        }
+
+        // Layer 2: Groq Cloud AI Fallback
+        if (groqKey.isNotEmpty()) {
+            val groqModels = listOf(
+                "openai/gpt-oss-20b",
+                "openai/gpt-oss-120b",
+                "llama-3.3-70b-versatile"
+            )
+            for (model in groqModels) {
+                try {
+                    val url = URL("https://api.groq.com/openai/v1/chat/completions")
+                    val conn = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        doOutput = true
+                        connectTimeout = 12000
+                        readTimeout = 15000
+                        setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("Authorization", "Bearer $groqKey")
+                    }
+                    val messages = JSONArray().apply {
+                        put(JSONObject().put("role", "system").put("content", sysPrompt))
+                        for ((role, msg) in pastTurns) {
+                            val groqRole = if (role == "model") "assistant" else "user"
+                            put(JSONObject().put("role", groqRole).put("content", msg))
+                        }
+                        put(JSONObject().put("role", "user").put("content", prompt))
+                    }
+                    val payload = JSONObject().apply {
+                        put("model", model)
+                        put("max_tokens", 220)
+                        put("messages", messages)
+                    }
+                    OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+                    val code = conn.responseCode
+                    if (code in 200..299) {
+                        val resp = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                        val content = JSONObject(resp)
+                            .getJSONArray("choices")
+                            .getJSONObject(0)
+                            .getJSONObject("message")
+                            .optString("content", "")
+                            .trim()
+                        if (content.isNotEmpty()) return content
+                    } else {
+                        lastError = "Groq $model HTTP $code"
+                    }
+                } catch (e: Exception) {
+                    lastError = "Groq error: ${e.javaClass.simpleName}"
+                }
+            }
+        }
+
+        // Layer 3: Keyless Pollinations Fallback
         try {
             val encoded = URLEncoder.encode("$sysPrompt\nUser: $prompt", "UTF-8")
             val url = URL("https://text.pollinations.ai/$encoded")
             val conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 12000
-                readTimeout = 15000
+                connectTimeout = 10000
+                readTimeout = 12000
                 setRequestProperty("User-Agent", "ToofanAI-Android")
             }
             if (conn.responseCode in 200..299) {
@@ -228,6 +360,7 @@ class ToofanBrain(private val context: Context) {
             }
         } catch (_: Exception) {}
 
-        return "Internet slow lag raha hai. Kripya connection check karein ya Settings me Groq API key add karein."
+        val hint = if (lastError.isNotEmpty()) " ($lastError)" else ""
+        return "API Error: Jawab nahi mil paya$hint. Settings me apni Gemini API key check karein."
     }
 }

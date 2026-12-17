@@ -50,7 +50,7 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var isSpeaking = false
-    private var awaitingCommand = false
+    private var conversationActiveUntil = 0L
     private var isDestroyed = false
 
     override fun onCreate() {
@@ -70,6 +70,7 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
         if (intent?.action == ACTION_TEXT_CMD) {
             val cmd = intent.getStringExtra(EXTRA_TEXT) ?: ""
             if (cmd.isNotEmpty()) {
+                conversationActiveUntil = System.currentTimeMillis() + 25_000L
                 handleUserQuery(cmd)
             }
             return START_STICKY
@@ -77,7 +78,7 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
 
         startForegroundSafely()
         ToofanBus.isRunning = true
-        notifyStatus("Listening in background (Say '${prefs.wakeWord}')")
+        notifyStatus("Background Ready (Say '${prefs.wakeWord}')")
         scheduleListening(400L)
         return START_STICKY
     }
@@ -136,7 +137,7 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
             if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                 tts?.setLanguage(Locale("en", "IN"))
             }
-            tts?.setSpeechRate(1.03f)
+            tts?.setSpeechRate(1.02f)
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
                     isSpeaking = true
@@ -145,7 +146,10 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
                 override fun onDone(utteranceId: String?) {
                     isSpeaking = false
                     if (!isDestroyed && ToofanBus.isRunning) {
-                        scheduleListening(500L)
+                        if (conversationActiveUntil > 0L) {
+                            conversationActiveUntil = System.currentTimeMillis() + 25_000L
+                        }
+                        scheduleListening(450L)
                     }
                 }
 
@@ -195,6 +199,8 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
         speechRecognizer = null
     }
 
+    private fun isInConversation(): Boolean = System.currentTimeMillis() < conversationActiveUntil
+
     private fun startListening() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             notifyStatus("Speech recognition unavailable on device")
@@ -205,7 +211,11 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
         speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
-                    val mode = if (awaitingCommand) "Listening for your command..." else "Background Ready (Say '${prefs.wakeWord}')"
+                    val mode = if (isInConversation()) {
+                        "Chat Active — seedha bolo..."
+                    } else {
+                        "Background Ready (Say '${prefs.wakeWord}')"
+                    }
                     notifyStatus(mode)
                 }
 
@@ -216,7 +226,7 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
 
                 override fun onError(error: Int) {
                     if (!isDestroyed && !isSpeaking && ToofanBus.isRunning) {
-                        val backoff = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1200L else 700L
+                        val backoff = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1200L else 650L
                         scheduleListening(backoff)
                     }
                 }
@@ -240,6 +250,7 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
         }
         try {
             speechRecognizer?.startListening(intent)
@@ -252,23 +263,35 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
         val low = heard.lowercase(Locale.ROOT)
         val wake = prefs.wakeWord.lowercase(Locale.ROOT)
         val wakeAliases = listOf(wake, "toofan", "tufan", "tu fan", "तूफान", "तूफ़ान")
-
         val matchedWake = wakeAliases.firstOrNull { low.contains(it) }
 
-        if (awaitingCommand) {
-            awaitingCommand = false
-            handleUserQuery(heard)
+        // Exit conversation back to silent standby
+        if (isInConversation() && (low == "bye" || low.contains("sleep") || low.contains("chup ho ja") || low.contains("shant ho ja"))) {
+            conversationActiveUntil = 0L
+            ToofanBus.onLog?.invoke("You: $heard")
+            speak("Theek hai, standby par ja raha hoon. Zaroorat ho toh Toofan bolna.")
             return
         }
 
+        // Continuous conversation mode (no need to repeat "Toofan" every sentence!)
+        if (isInConversation()) {
+            val cleaned = if (matchedWake != null) {
+                heard.replace(Regex("(?i)${Regex.escape(matchedWake)}"), "").trim().ifEmpty { heard }
+            } else heard
+            conversationActiveUntil = System.currentTimeMillis() + 25_000L
+            handleUserQuery(cleaned)
+            return
+        }
+
+        // Standby mode: listen for wake word
         if (matchedWake != null) {
+            conversationActiveUntil = System.currentTimeMillis() + 25_000L
             val cleaned = heard.replace(Regex("(?i)${Regex.escape(matchedWake)}"), "").trim()
             if (cleaned.length >= 2) {
                 handleUserQuery(cleaned)
             } else {
-                awaitingCommand = true
                 ToofanBus.onLog?.invoke("You: $heard")
-                speak("Ji boliye?")
+                speak("Haan bhai, bolo kya kaam hai?")
             }
         } else {
             scheduleListening(600L)
@@ -292,6 +315,7 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         isDestroyed = true
         ToofanBus.isRunning = false
+        conversationActiveUntil = 0L
         notifyStatus("Background Service: OFF")
         stopListening()
         try {
