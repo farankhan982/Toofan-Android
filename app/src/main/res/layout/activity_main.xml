@@ -53,6 +53,9 @@
                 android:id="@+id/btnContacts"
                 android:layout_width="wrap_content"
                 android:layout_height="34dp"
+                android:minHeight="0dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
                 android:text="Contacts"
                 android:textAllCaps="false"
                 android:textSize="11sp"
@@ -64,6 +67,9 @@
                 android:id="@+id/btnSettings"
                 android:layout_width="wrap_content"
                 android:layout_height="34dp"
+                android:minHeight="0dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
                 android:text="Settings"
                 android:textAllCaps="false"
                 android:textSize="11sp"
@@ -71,7 +77,7 @@
                 android:textColor="#FDE68A" />
         </LinearLayout>
 
-        <!-- Spacer over Center Orb (Tap passes through to Orb!) -->
+        <!-- Spacer over Center Orb -->
         <View
             android:id="@+id/orbTapZone"
             android:layout_width="match_parent"
@@ -80,7 +86,7 @@
             android:clickable="true"
             android:focusable="true" />
 
-        <!-- Slide-Up Chat Drawer (Hidden by default so Orb shines!) -->
+        <!-- Slide-Up Chat Drawer -->
         <LinearLayout
             android:id="@+id/chatDrawer"
             android:layout_width="match_parent"
@@ -111,7 +117,14 @@
                 <Button
                     android:id="@+id/btnClearLog"
                     android:layout_width="wrap_content"
-                    android:layout_height="30dp"
+                    android:layout_height="32dp"
+                    android:minHeight="0dp"
+                    android:minWidth="0dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:paddingHorizontal="14dp"
+                    android:paddingVertical="0dp"
+                    android:gravity="center"
                     android:text="Clear"
                     android:textAllCaps="false"
                     android:textSize="11sp"
@@ -129,7 +142,7 @@
                     android:id="@+id/tvChatLog"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Toofan: Namaste Faran! Orb par tap karke background listening on karo, aur 'Toofan' bolkar baat karo.\n"
+                    android:text="Toofan: Namaste! Orb par tap karke background listening on karo.\n"
                     android:textColor="#FEF3C7"
                     android:textSize="13sp"
                     android:lineSpacingExtra="4dp" />
@@ -149,6 +162,9 @@
                 android:id="@+id/btnToggleService"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
+                android:minHeight="0dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
                 android:text="Start Mic"
                 android:textAllCaps="false"
                 android:textSize="11sp"
@@ -160,6 +176,9 @@
                 android:id="@+id/btnToggleChat"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
+                android:minHeight="0dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
                 android:text="Chat"
                 android:textAllCaps="false"
                 android:textSize="11sp"
@@ -171,6 +190,9 @@
                 android:id="@+id/btnBattery"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
+                android:minHeight="0dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
                 android:text="Battery"
                 android:textAllCaps="false"
                 android:textSize="11sp"
@@ -204,6 +226,9 @@
                 android:id="@+id/btnSend"
                 android:layout_width="wrap_content"
                 android:layout_height="44dp"
+                android:minHeight="0dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
                 android:text="Send"
                 android:textAllCaps="false"
                 android:layout_marginStart="8dp"

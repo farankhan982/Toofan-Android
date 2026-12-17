@@ -35,6 +35,9 @@ class ToofanBrain(private val context: Context) {
     companion object {
         private val history = mutableListOf<Pair<String, String>>()
 
+        @Volatile
+        private var torchIsOn: Boolean = false
+
         fun clearMemory() {
             synchronized(history) {
                 history.clear()
@@ -87,6 +90,7 @@ class ToofanBrain(private val context: Context) {
             }
             if (cameraId != null) {
                 cm.setTorchMode(cameraId, turnOn)
+                torchIsOn = turnOn
                 true
             } else false
         } catch (_: Exception) {
@@ -94,65 +98,128 @@ class ToofanBrain(private val context: Context) {
         }
     }
 
-    // Scans ONLY installed apps on the phone — NEVER opens browser!
+    // Bulletproof Installed-App Launcher (case-insensitive, word-order free, NEVER opens browser!)
     private fun launchInstalledAppByName(rawQuery: String): String? {
-        val target = rawQuery.lowercase(Locale.ROOT)
-            .replace(Regex("(?i)(app|open|kholo|chalao|start|launch|karo|खोलो|चलाओ|ऐप)"), " ")
+        val cleaned = rawQuery.lowercase(Locale.ROOT)
+            .replace(Regex("[.,!?]+"), " ")
+            .replace(
+                Regex("(?i)\\b(open|kholo|khol|chalao|chala|start|launch|karo|kro|kr|kardo|krdo|do|please|pls|app|bhai|yaar|sir|toofan|tufan|mere|mera|phone|me|mein|par|pe|zara|ko)\\b"),
+                " "
+            )
+            .replace(Regex("(जरा|खोलो|खोल|चलाओ|करो|ऐप|भाई|यार|दो)"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
-        if (target.isEmpty()) return null
+
+        if (cleaned.isEmpty()) return null
 
         val aliasMap = mapOf(
+            "insta" to "instagram",
+            "ig" to "instagram",
+            "इंस्टाग्राम" to "instagram",
+            "yt" to "youtube",
+            "यूट्यूब" to "youtube",
+            "wa" to "whatsapp",
+            "व्हाट्सएप" to "whatsapp",
+            "fb" to "facebook",
+            "फेसबुक" to "facebook",
+            "क्रोम" to "chrome",
+            "मैप्स" to "maps",
+            "google maps" to "maps",
             "कैमरा" to "camera",
             "गैलरी" to "gallery",
             "सेटिंग्स" to "settings",
             "सेटिंग" to "settings",
             "कैलकुलेटर" to "calculator",
-            "यूट्यूब" to "youtube",
-            "व्हाट्सएप" to "whatsapp",
-            "इंस्टाग्राम" to "instagram",
-            "क्रोम" to "chrome",
-            "मैप्स" to "maps",
             "प्ले स्टोर" to "play store",
-            "घड़ी" to "clock"
+            "घड़ी" to "clock",
+            "gpay" to "google pay"
         )
-        val normalized = aliasMap[target] ?: target
+        val target = aliasMap[cleaned] ?: cleaned
+        val targetCompact = target.replace(" ", "")
 
         val pm = context.packageManager
+
+        // Pass 1: Known popular packages (100% instant & exact)
+        val knownPackages = mapOf(
+            "instagram" to ("Instagram" to "com.instagram.android"),
+            "youtube" to ("YouTube" to "com.google.android.youtube"),
+            "whatsapp" to ("WhatsApp" to "com.whatsapp"),
+            "chrome" to ("Chrome" to "com.android.chrome"),
+            "maps" to ("Google Maps" to "com.google.android.apps.maps"),
+            "facebook" to ("Facebook" to "com.facebook.katana"),
+            "telegram" to ("Telegram" to "org.telegram.messenger"),
+            "snapchat" to ("Snapchat" to "com.snapchat.android"),
+            "spotify" to ("Spotify" to "com.spotify.music"),
+            "paytm" to ("Paytm" to "net.one97.paytm"),
+            "phonepe" to ("PhonePe" to "com.phonepe.app"),
+            "google pay" to ("Google Pay" to "com.google.android.apps.nbu.paisa.user"),
+            "flipkart" to ("Flipkart" to "com.flipkart.android"),
+            "amazon" to ("Amazon" to "in.amazon.mShop.android.shopping"),
+            "meesho" to ("Meesho" to "com.meesho.supply"),
+            "zomato" to ("Zomato" to "com.application.zomato"),
+            "swiggy" to ("Swiggy" to "in.swiggy.android"),
+            "netflix" to ("Netflix" to "com.netflix.mediaclient"),
+            "gmail" to ("Gmail" to "com.google.android.gm"),
+            "play store" to ("Play Store" to "com.android.vending"),
+            "settings" to ("Settings" to "com.android.settings")
+        )
+
+        val knownMatch = knownPackages[target] ?: knownPackages.entries.firstOrNull {
+            target.contains(it.key) || targetCompact == it.key.replace(" ", "")
+        }?.value
+
+        if (knownMatch != null) {
+            val (label, pkg) = knownMatch
+            val launch = pm.getLaunchIntentForPackage(pkg)
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(launch)
+                return label
+            }
+        }
+
+        // Pass 2: Full scan of ALL installed apps on the phone (case-insensitive)
         val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
         val apps = pm.queryIntentActivities(mainIntent, 0)
 
-        var bestLabel: String? = null
-        var bestPkg: String? = null
+        var exactLabel: String? = null
+        var exactPkg: String? = null
+        var partialLabel: String? = null
+        var partialPkg: String? = null
 
         for (ri in apps) {
             val label = ri.loadLabel(pm).toString().trim()
             val labelLow = label.lowercase(Locale.ROOT)
+            val labelCompact = labelLow.replace(" ", "")
             val pkg = ri.activityInfo.packageName
 
-            if (labelLow == normalized) {
-                bestLabel = label
-                bestPkg = pkg
+            if (labelLow == target || labelCompact == targetCompact) {
+                exactLabel = label
+                exactPkg = pkg
                 break
             }
-            if (bestPkg == null && (labelLow.contains(normalized) || normalized.contains(labelLow))) {
-                if (labelLow.length >= 3) {
-                    bestLabel = label
-                    bestPkg = pkg
+            if (partialPkg == null && labelLow.length >= 2) {
+                if (labelLow.contains(target) || target.contains(labelLow) || labelCompact.contains(targetCompact)) {
+                    partialLabel = label
+                    partialPkg = pkg
                 }
             }
         }
 
-        if (bestPkg != null && bestLabel != null) {
-            val launch = pm.getLaunchIntentForPackage(bestPkg)
+        val finalPkg = exactPkg ?: partialPkg
+        val finalLabel = exactLabel ?: partialLabel
+
+        if (finalPkg != null && finalLabel != null) {
+            val launch = pm.getLaunchIntentForPackage(finalPkg)
             if (launch != null) {
                 launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(launch)
-                return bestLabel
+                return finalLabel
             }
         }
+
         return null
     }
 
@@ -165,7 +232,7 @@ class ToofanBrain(private val context: Context) {
                 "I didn't catch that, please say it again."
             )
         }
-        val low = text.lowercase(Locale.ROOT)
+        val low = text.lowercase(Locale.ROOT).replace(Regex("[.,!?]+$"), "").trim()
 
         // 0. Permanent Creator Identity
         val creatorTriggers = listOf(
@@ -182,9 +249,14 @@ class ToofanBrain(private val context: Context) {
             )
         }
 
-        // 1. Torch / Flashlight Hardware Control
+        // 1. Torch / Flashlight Hardware Control (also handles follow-up "off kro" / "band karo"!)
         val isTorchWord = low.contains("torch") || low.contains("flashlight") || low.contains("flash light") || low.contains("टॉर्च") || low.contains("फ्लैश")
-        if (isTorchWord) {
+        val isBareOffFollowup = torchIsOn && (
+            low == "off" || low == "off kro" || low == "off karo" || low == "turn off" ||
+            low == "band" || low == "band kro" || low == "band karo" || low == "bujha do" ||
+            low == "बंद करो" || low == "ऑफ करो"
+        )
+        if (isTorchWord || isBareOffFollowup) {
             val turnOff = low.contains("off") || low.contains("band") || low.contains("बंद") || low.contains("ऑफ") || low.contains("bujha")
             val ok = toggleTorch(!turnOff)
             return@withContext if (ok) {
@@ -213,7 +285,7 @@ class ToofanBrain(private val context: Context) {
             )
         }
 
-        // 3. Real Phone Timer (Native Clock App)
+        // 3. Real Phone Timer
         if (low.contains("timer") || low.contains("टाइमर")) {
             val numMatch = Regex("\\b(\\d+)\\b").find(low)?.groupValues?.get(1)?.toIntOrNull()
             if (numMatch != null && numMatch > 0) {
@@ -244,7 +316,7 @@ class ToofanBrain(private val context: Context) {
             }
         }
 
-        // 4. Real Phone Alarm (Native Clock App)
+        // 4. Real Phone Alarm
         if (low.contains("alarm") || low.contains("अलार्म")) {
             val timeMatch = Regex("\\b(\\d{1,2})(?::(\\d{2}))?\\b").find(low)
             if (timeMatch != null) {
@@ -303,7 +375,7 @@ class ToofanBrain(private val context: Context) {
             if (phone != null) {
                 val cleanedName = collapsedDigits
                     .replace(phone, "")
-                    .replace(Regex("(?i)(contact|number|save|add|karo|ka|ki|ke|naam|name|se|नंबर|कॉन्टैक्ट|सेव|करो|का)"), " ")
+                    .replace(Regex("(?i)(contact|number|save|add|karo|kro|ka|ki|ke|naam|name|se|नंबर|कॉन्टैक्ट|सेव|करो|का)"), " ")
                     .replace(Regex("\\s+"), " ")
                     .trim()
                 if (cleanedName.isNotEmpty()) {
@@ -350,7 +422,7 @@ class ToofanBrain(private val context: Context) {
             return@withContext reply("Aapke recent notes: $joined", "आपके हाल के नोट्स हैं: $joined", "Your recent notes are: $joined")
         }
 
-        // 9. WhatsApp (ONLY Private Saved Contacts or Spoken Number)
+        // 9. WhatsApp (ONLY Private Saved Contacts or Open App)
         if (low.contains("whatsapp") || low.contains("व्हाट्सएप")) {
             val match = findPrivateContact(text)
             if (match != null) {
@@ -358,7 +430,7 @@ class ToofanBrain(private val context: Context) {
                 val digits = rawPhone.replace(Regex("\\D"), "")
                 val waPhone = if (digits.length == 10) "91$digits" else digits
                 var msg = text
-                    .replace(Regex("(?i)(whatsapp|व्हाट्सएप)\\s*(par|pe|message|msg|bhejo|karo|send|to)?"), "")
+                    .replace(Regex("(?i)(whatsapp|व्हाट्सएप)\\s*(par|pe|message|msg|bhejo|karo|kro|send|to)?"), "")
                     .replace(Regex("\\b\\d{10}\\b"), "")
                     .replace(Regex("(?i)\\bko\\b"), "")
                     .replace(Regex("(?i)${Regex.escape(contactName)}"), "")
@@ -371,10 +443,10 @@ class ToofanBrain(private val context: Context) {
                     "$contactName के लिए व्हाट्सएप खोल दिया है।",
                     "Opening WhatsApp for $contactName."
                 )
-            } else if (low.contains("kholo") || low.contains("open") || low.contains("खोलो")) {
+            } else if (Regex("(?i)\\b(open|kholo|khol|chalao|start|launch)\\b").containsMatchIn(low) || low.contains("खोलो")) {
                 val opened = launchInstalledAppByName("whatsapp")
                 return@withContext if (opened != null) {
-                    reply("WhatsApp khol diya hai.", "व्हाट्सएप खोल दिया है।", "Opening WhatsApp.")
+                    reply("WhatsApp khol raha hoon.", "व्हाट्सएप खोल रहा हूँ।", "Opening WhatsApp.")
                 } else {
                     reply("WhatsApp aapke phone me installed nahi hai.", "व्हाट्सएप आपके फ़ोन में इंस्टॉल नहीं है।", "WhatsApp is not installed on your phone.")
                 }
@@ -386,8 +458,8 @@ class ToofanBrain(private val context: Context) {
             )
         }
 
-        // 10. DIRECT Phone Call (ONLY Private Saved Contacts or Spoken Number)
-        val isCallIntent = low.contains("call lagao") || low.contains("call karo") ||
+        // 10. DIRECT Phone Call
+        val isCallIntent = low.contains("call lagao") || low.contains("call karo") || low.contains("call kro") ||
             low.startsWith("call ") || low.contains("phone lagao") ||
             low.contains("कॉल लगाओ") || low.contains("कॉल करो") || low.contains("फोन लगाओ")
 
@@ -421,11 +493,11 @@ class ToofanBrain(private val context: Context) {
             )
         }
 
-        // 11. EXPLICIT Browser Search / Open (ONLY when user specifically says "browser" or "google par")
+        // 11. EXPLICIT Browser Search / Open (ONLY when user says "browser" or "google par")
         val isExplicitBrowser = low.contains("browser") || low.contains("google par") ||
             low.contains("google pe") || low.contains("ब्राउज़र") || low.contains("गूगल पर")
         if (isExplicitBrowser) {
-            val q = text.replace(Regex("(?i)(browser|google|par|pe|me|mein|kholo|open|search|karo|ब्राउज़र|गूगल|पर|में|खोलो|सर्च)"), " ")
+            val q = text.replace(Regex("(?i)(browser|google|par|pe|me|mein|kholo|khol|open|search|karo|kro|ब्राउज़र|गूगल|पर|में|खोलो|सर्च)"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
             if (q.isNotEmpty()) {
@@ -446,10 +518,10 @@ class ToofanBrain(private val context: Context) {
             }
         }
 
-        // 12. Dynamic ANY-INSTALLED-APP Launcher (Strict: Installed Apps ONLY, never opens browser!)
-        val isOpenApp = low.startsWith("open , kholo khol chalao, start launch") || low.endsWith(" kholo kholo khol chalao, start launch") ||
-            low.endsWith(" chalao,kholo khol chalao, start launch") || low.contains(" app kholo,kholo khol chalao, start launch") ||
-            low.endsWith(" खोलो") || low.endsWith(" चलाओ")
+        // 12. Dynamic ANY-INSTALLED-APP Launcher (Matches word ANYWHERE, case-insensitive, NEVER opens browser!)
+        val openWordRegex = Regex("(?i)\\b(open|kholo|khol|chalao|chala|start|launch)\\b")
+        val isOpenApp = openWordRegex.containsMatchIn(low) ||
+            low.contains("खोलो") || low.contains("खोल") || low.contains("चलाओ")
         if (isOpenApp) {
             val launchedName = launchInstalledAppByName(text)
             return@withContext if (launchedName != null) {
