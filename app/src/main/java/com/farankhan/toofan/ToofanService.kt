@@ -52,6 +52,7 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var startupSpoken = false
     private var isSpeaking = false
     private var conversationActiveUntil = 0L
     private var isDestroyed = false
@@ -92,8 +93,24 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
         ToofanBus.isRunning = true
         ToofanBus.onOrbState?.invoke(ToofanOrbView.OrbState.STANDBY)
         notifyStatus("ACTIVE • SAY '${prefs.wakeWord.uppercase()}'")
-        scheduleListening(400L)
+
+        if (ttsReady && !startupSpoken) {
+            speakStartupGreeting()
+        } else if (startupSpoken) {
+            scheduleListening(400L)
+        }
         return START_STICKY
+    }
+
+    private fun speakStartupGreeting() {
+        startupSpoken = true
+        val chatMsg = ToofanCustomConfig.STARTUP_MESSAGE_CHAT
+        val speakMsg = ToofanCustomConfig.STARTUP_MESSAGE_SPEAK
+        if (speakMsg.isNotBlank()) {
+            speak(chatMsg, speakMsg)
+        } else {
+            scheduleListening(400L)
+        }
     }
 
     private fun startForegroundSafely() {
@@ -146,7 +163,6 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            tts?.setLanguage(Locale("hi", "IN"))
             tts?.setSpeechRate(1.0f)
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
@@ -176,6 +192,9 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
                 }
             })
             ttsReady = true
+            if (ToofanBus.isRunning && !startupSpoken) {
+                speakStartupGreeting()
+            }
         }
     }
 
@@ -193,8 +212,8 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
             .take(450)
     }
 
-    private fun speak(text: String) {
-        ToofanBus.onLog?.invoke("Toofan: $text")
+    private fun speak(chatText: String, speakText: String) {
+        ToofanBus.onLog?.invoke("Toofan: $chatText")
         if (!prefs.voiceReplyEnabled || !ttsReady) {
             if (ToofanBus.isRunning) scheduleListening(600L)
             return
@@ -205,15 +224,14 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
         notifyStatus("SPEAKING • TAP ORB TO STOP")
         ToofanBus.onOrbState?.invoke(ToofanOrbView.OrbState.SPEAKING)
 
-        // Auto-switch TTS Voice: Devanagari -> Hindi (hi-IN), English -> Indian English (en-IN)
-        val hasHindi = Regex("[\\u0900-\\u097F]").containsMatchIn(text)
-        val targetLocale = if (hasHindi) Locale("hi", "IN") else Locale("en", "IN")
+        // Strictly use the user's selected language (Hindi or English)
+        val targetLocale = if (prefs.replyLanguage == "english") Locale("en", "IN") else Locale("hi", "IN")
         val res = tts?.setLanguage(targetLocale)
         if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
             tts?.setLanguage(Locale.US)
         }
 
-        val clean = sanitizeForSpeech(text)
+        val clean = sanitizeForSpeech(speakText)
         tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "toofan_${System.currentTimeMillis()}")
     }
 
@@ -309,7 +327,12 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
         if (isInConversation() && (low == "bye" || low.contains("sleep") || low.contains("chup ho ja") || low.contains("shant ho ja") || low.contains("बाय"))) {
             conversationActiveUntil = 0L
             ToofanBus.onLog?.invoke("You: $heard")
-            speak("ठीक है, मैं स्टैंडबाय पर जा रहा हूँ। ज़रूरत हो तो तूफ़ान बोलना।")
+            val speakBye = if (prefs.replyLanguage == "english") {
+                "Okay, going on standby. Just say Toofan whenever you need me."
+            } else {
+                "ठीक है, मैं स्टैंडबाय पर जा रहा हूँ। ज़रूरत हो तो तूफ़ान बोलना।"
+            }
+            speak("Theek hai, standby par ja raha hoon. Zaroorat ho toh Toofan bolna.", speakBye)
             return
         }
 
@@ -330,8 +353,13 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
             } else {
                 ToofanBus.onLog?.invoke("You: $heard")
                 val name = prefs.userName
-                val greet = if (name.isNotEmpty()) "जी $name, बताइए क्या काम है?" else "जी, बताइए क्या काम है?"
-                speak(greet)
+                val chatGreet = if (name.isNotEmpty()) "Ji $name, bataiye kya kaam hai?" else "Ji, bataiye kya kaam hai?"
+                val speakGreet = if (prefs.replyLanguage == "english") {
+                    if (name.isNotEmpty()) "Yes $name, how can I help you?" else "Yes, how can I help you?"
+                } else {
+                    if (name.isNotEmpty()) "जी $name, बताइए क्या काम है?" else "जी, बताइए क्या काम है?"
+                }
+                speak(chatGreet, speakGreet)
             }
         } else {
             scheduleListening(600L)
@@ -345,7 +373,7 @@ class ToofanService : Service(), TextToSpeech.OnInitListener {
         stopListening()
         serviceScope.launch {
             val reply = brain.processCommand(query)
-            speak(reply)
+            speak(reply.chatText, reply.speakText)
         }
     }
 

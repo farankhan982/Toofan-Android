@@ -4,12 +4,28 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
+// ============================================================
+// YAHAN APNA CUSTOM STARTUP MESSAGE LIKHO (Line 9 & Line 12)
+// ============================================================
+object ToofanCustomConfig {
+    // Line 9: Screen par Chat me dikhne wala message (Hinglish):
+    const val STARTUP_MESSAGE_CHAT = "hello sir! Toofan AI online hai, batao kya kaam krna hai?"
+
+    // Line 12: Toofan ON hote hi jo bolkar sunayega (Hindi ya English):
+    const val STARTUP_MESSAGE_SPEAK = "hello sir! तूफ़ान ए आई ऑनलाइन है, बताइए क्या काम है?"
+}
+
 class ToofanPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("toofan_ai_prefs", Context.MODE_PRIVATE)
 
     var userName: String
         get() = prefs.getString("user_name", "") ?: ""
         set(value) = prefs.edit().putString("user_name", value.trim()).apply()
+
+    // Fixed language: "hindi" or "english" (never auto-switches!)
+    var replyLanguage: String
+        get() = prefs.getString("reply_language", "hindi") ?: "hindi"
+        set(value) = prefs.edit().putString("reply_language", if (value == "english") "english" else "hindi").apply()
 
     var geminiApiKey: String
         get() = prefs.getString("gemini_api_key", "") ?: ""
@@ -55,10 +71,13 @@ class ToofanPrefs(context: Context) {
 
     fun deleteContact(name: String) {
         val map = getContacts()
-        map.remove(name)
-        val obj = JSONObject()
-        map.forEach { (k, v) -> obj.put(k, v) }
-        prefs.edit().putString("contacts_json", obj.toString()).apply()
+        val exactKey = map.keys.firstOrNull { it.equals(name.trim(), ignoreCase = true) }
+        if (exactKey != null) {
+            map.remove(exactKey)
+            val obj = JSONObject()
+            map.forEach { (k, v) -> obj.put(k, v) }
+            prefs.edit().putString("contacts_json", obj.toString()).apply()
+        }
     }
 
     fun getNotes(): MutableList<String> {

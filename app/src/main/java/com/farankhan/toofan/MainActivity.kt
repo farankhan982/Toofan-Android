@@ -14,6 +14,8 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -63,7 +65,6 @@ class MainActivity : AppCompatActivity() {
         val btnBattery: Button = findViewById(R.id.btnBattery)
         val btnClearLog: Button = findViewById(R.id.btnClearLog)
 
-        // Apply sleek Glass-and-Gold JARVIS rounded pill styling
         styleGlassPill(btnContacts, Color.parseColor("#26FFB703"), Color.parseColor("#80FFB703"), 24f)
         styleGlassPill(btnSettings, Color.parseColor("#26FFB703"), Color.parseColor("#80FFB703"), 24f)
         styleGlassPill(btnToggleChat, Color.parseColor("#26FFB703"), Color.parseColor("#80FFB703"), 24f)
@@ -73,8 +74,8 @@ class MainActivity : AppCompatActivity() {
         styleGlassPill(etCommand, Color.parseColor("#E616110A"), Color.parseColor("#66FFB703"), 24f)
         styleGlassPill(btnSend, Color.parseColor("#D97706"), Color.parseColor("#FFB703"), 24f)
 
-        val greetingName = prefs.userName.ifEmpty { "दोस्त" }
-        tvChatLog.text = "Toofan: नमस्ते $greetingName! गोल्डन ऑर्ब पर टैप करें और 'तूफ़ान' बोलकर हिंदी या इंग्लिश में बात करें।\n"
+        // Show your custom startup message on screen immediately!
+        tvChatLog.text = "Toofan: ${ToofanCustomConfig.STARTUP_MESSAGE_CHAT}\n"
 
         ToofanBus.onStatus = { status ->
             runOnUiThread {
@@ -135,7 +136,7 @@ class MainActivity : AppCompatActivity() {
                     orbView.setOrbState(ToofanOrbView.OrbState.THINKING)
                     CoroutineScope(Dispatchers.Main).launch {
                         val reply = brain.processCommand(cmd)
-                        appendLog("Toofan: $reply")
+                        appendLog("Toofan: ${reply.chatText}")
                         tvStatus.text = "STANDBY • TAP ORB TO START"
                         orbView.setOrbState(ToofanOrbView.OrbState.OFF)
                     }
@@ -147,7 +148,7 @@ class MainActivity : AppCompatActivity() {
         btnContacts.setOnClickListener { showContactsDialog() }
         btnClearLog.setOnClickListener {
             ToofanBrain.clearMemory()
-            tvChatLog.text = "Toofan: चैट और मेमोरी साफ़ कर दी गई है।\n"
+            tvChatLog.text = "Toofan: Chat aur memory clear ho gayi hai.\n"
         }
         btnBattery.setOnClickListener {
             try {
@@ -179,10 +180,10 @@ class MainActivity : AppCompatActivity() {
         if (ToofanBus.isRunning) {
             stopToofanService()
         } else {
-            if (hasRequiredPermissions()) {
+            if (hasAllPermissions()) {
                 startToofanService()
             } else {
-                requestRequiredPermissions()
+                requestAllPermissions()
             }
         }
     }
@@ -202,7 +203,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun hasRequiredPermissions(): Boolean {
+    private fun hasCorePermissions(): Boolean {
         val mic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -210,8 +211,16 @@ class MainActivity : AppCompatActivity() {
         return mic && notif
     }
 
-    private fun requestRequiredPermissions() {
-        val list = mutableListOf(Manifest.permission.RECORD_AUDIO)
+    private fun hasAllPermissions(): Boolean {
+        val call = ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+        return hasCorePermissions() && call
+    }
+
+    private fun requestAllPermissions() {
+        val list = mutableListOf(
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.CALL_PHONE
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             list.add(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -220,7 +229,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == permRequestCode && hasRequiredPermissions()) {
+        if (requestCode == permRequestCode && hasCorePermissions()) {
             startToofanService()
         } else {
             Toast.makeText(this, "Mic aur Notification permission zaroori hai", Toast.LENGTH_SHORT).show()
@@ -255,6 +264,20 @@ class MainActivity : AppCompatActivity() {
             hint = "Your Name (e.g. Faran / Rahul)"
             setText(prefs.userName)
         }
+
+        val tvLangLabel = TextView(this).apply {
+            text = "Speaking Language (Fixed):"
+            setPadding(0, 16, 0, 4)
+        }
+        val rbHindi = RadioButton(this).apply { text = "Hindi (Chat in Hinglish)"; id = View.generateViewId() }
+        val rbEnglish = RadioButton(this).apply { text = "English (Chat in Hinglish)"; id = View.generateViewId() }
+        val rgLang = RadioGroup(this).apply {
+            orientation = RadioGroup.VERTICAL
+            addView(rbHindi)
+            addView(rbEnglish)
+            check(if (prefs.replyLanguage == "english") rbEnglish.id else rbHindi.id)
+        }
+
         val etGemini = EditText(this).apply {
             hint = "Gemini API Key (AIza...)"
             setText(prefs.geminiApiKey)
@@ -277,6 +300,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         layout.addView(etUserName)
+        layout.addView(tvLangLabel)
+        layout.addView(rgLang)
         layout.addView(etGemini)
         layout.addView(etGroq)
         layout.addView(etCity)
@@ -288,6 +313,7 @@ class MainActivity : AppCompatActivity() {
             .setView(layout)
             .setPositiveButton("Save") { _, _ ->
                 prefs.userName = etUserName.text.toString()
+                prefs.replyLanguage = if (rgLang.checkedRadioButtonId == rbEnglish.id) "english" else "hindi"
                 prefs.geminiApiKey = etGemini.text.toString()
                 prefs.groqApiKey = etGroq.text.toString()
                 prefs.defaultCity = etCity.text.toString()
@@ -303,7 +329,7 @@ class MainActivity : AppCompatActivity() {
     private fun showContactsDialog() {
         val contacts = prefs.getContacts()
         val summary = if (contacts.isEmpty()) {
-            "Abhi koi contact saved nahi hai."
+            "Abhi koi contact saved nahi hai.\nTip: Bolo 'Contact save karo Rahul 9876543210'"
         } else {
             contacts.entries.joinToString("\n") { "${it.key}: ${it.value}" }
         }
@@ -316,15 +342,15 @@ class MainActivity : AppCompatActivity() {
             text = summary
             setPadding(0, 0, 0, 20)
         }
-        val etName = EditText(this).apply { hint = "Contact Name (e.g. Papa)" }
-        val etPhone = EditText(this).apply { hint = "10-digit Phone Number" }
+        val etName = EditText(this).apply { hint = "Contact Name (Add ya Delete ke liye)" }
+        val etPhone = EditText(this).apply { hint = "10-digit Phone Number (Add ke liye)" }
 
         layout.addView(tvList)
         layout.addView(etName)
         layout.addView(etPhone)
 
         AlertDialog.Builder(this)
-            .setTitle("Saved Contacts (WhatsApp / Call)")
+            .setTitle("Private Contacts (Call & WhatsApp)")
             .setView(layout)
             .setPositiveButton("Add Contact") { _, _ ->
                 val n = etName.text.toString().trim()
@@ -332,6 +358,13 @@ class MainActivity : AppCompatActivity() {
                 if (n.isNotEmpty() && p.isNotEmpty()) {
                     prefs.saveContact(n, p)
                     Toast.makeText(this, "$n saved!", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNeutralButton("Delete") { _, _ ->
+                val n = etName.text.toString().trim()
+                if (n.isNotEmpty()) {
+                    prefs.deleteContact(n)
+                    Toast.makeText(this, "$n deleted!", Toast.LENGTH_SHORT).show()
                 }
             }
             .setNegativeButton("Close", null)

@@ -1,8 +1,15 @@
 package com.farankhan.toofan
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.net.Uri
+import android.os.BatteryManager
+import android.provider.AlarmClock
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -16,6 +23,11 @@ import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+data class BrainReply(
+    val chatText: String,   // Always clean Hinglish for screen display
+    val speakText: String   // Strictly user-selected language (Hindi or English) for voice
+)
 
 class ToofanBrain(private val context: Context) {
     private val prefs = ToofanPrefs(context)
@@ -44,25 +56,118 @@ class ToofanBrain(private val context: Context) {
         }
     }
 
-    private fun isLikelyEnglish(text: String): Boolean {
-        val low = text.lowercase(Locale.ROOT)
-        val hindiHints = listOf(
-            "kya", "kaise", "kaisa", "hai", "hain", "karo", "batao", "mujhe", "mera",
-            "meri", "tum", "tumhe", "kisne", "banaya", "aaj", "kal", "kholo", "bhejo",
-            "lagao", "samay", "mausam", "bhai", "yaar", "haan", "nahi", "kuch", "kitne",
-            "naam", "rasta", "dikhao", "chalo", "sunao", "likho", "yaad"
-        )
-        if (Regex("[\\u0900-\\u097F]").containsMatchIn(text)) return false
-        return hindiHints.none { Regex("\\b$it\\b").containsMatchIn(low) }
+    private fun reply(hinglishChat: String, hindiSpeak: String, englishSpeak: String): BrainReply {
+        val speak = if (prefs.replyLanguage == "english") englishSpeak else hindiSpeak
+        return BrainReply(chatText = hinglishChat, speakText = speak)
     }
 
-    suspend fun processCommand(rawInput: String): String = withContext(Dispatchers.IO) {
-        val text = rawInput.trim()
-        if (text.isEmpty()) return@withContext "कुछ सुनाई नहीं दिया, दोबारा बोलिए।"
-        val low = text.lowercase(Locale.ROOT)
-        val eng = isLikelyEnglish(text)
+    private fun findPrivateContact(rawText: String): Pair<String, String>? {
+        val low = rawText.lowercase(Locale.ROOT)
+        val saved = prefs.getContacts()
+        val matched = saved.entries.firstOrNull { low.contains(it.key.lowercase(Locale.ROOT)) }
+        if (matched != null) return matched.key to matched.value
 
-        // 0. Permanent Creator Identity (Same on EVERY phone!)
+        val digitsOnly = rawText.replace(Regex("[\\s-]"), "")
+        val numMatch = Regex("\\b\\d{10}\\b").find(digitsOnly)?.value
+        if (numMatch != null) return numMatch to numMatch
+
+        return null
+    }
+
+    private fun toggleTorch(turnOn: Boolean): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val cameraId = cm.cameraIdList.firstOrNull { id ->
+                val chars = cm.getCameraCharacteristics(id)
+                val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val isBack = chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                hasFlash && isBack
+            } ?: cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+            if (cameraId != null) {
+                cm.setTorchMode(cameraId, turnOn)
+                true
+            } else false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    // Scans ONLY installed apps on the phone — NEVER opens browser!
+    private fun launchInstalledAppByName(rawQuery: String): String? {
+        val target = rawQuery.lowercase(Locale.ROOT)
+            .replace(Regex("(?i)(app|open|kholo|chalao|start|launch|karo|खोलो|चलाओ|ऐप)"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (target.isEmpty()) return null
+
+        val aliasMap = mapOf(
+            "कैमरा" to "camera",
+            "गैलरी" to "gallery",
+            "सेटिंग्स" to "settings",
+            "सेटिंग" to "settings",
+            "कैलकुलेटर" to "calculator",
+            "यूट्यूब" to "youtube",
+            "व्हाट्सएप" to "whatsapp",
+            "इंस्टाग्राम" to "instagram",
+            "क्रोम" to "chrome",
+            "मैप्स" to "maps",
+            "प्ले स्टोर" to "play store",
+            "घड़ी" to "clock"
+        )
+        val normalized = aliasMap[target] ?: target
+
+        val pm = context.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val apps = pm.queryIntentActivities(mainIntent, 0)
+
+        var bestLabel: String? = null
+        var bestPkg: String? = null
+
+        for (ri in apps) {
+            val label = ri.loadLabel(pm).toString().trim()
+            val labelLow = label.lowercase(Locale.ROOT)
+            val pkg = ri.activityInfo.packageName
+
+            if (labelLow == normalized) {
+                bestLabel = label
+                bestPkg = pkg
+                break
+            }
+            if (bestPkg == null && (labelLow.contains(normalized) || normalized.contains(labelLow))) {
+                if (labelLow.length >= 3) {
+                    bestLabel = label
+                    bestPkg = pkg
+                }
+            }
+        }
+
+        if (bestPkg != null && bestLabel != null) {
+            val launch = pm.getLaunchIntentForPackage(bestPkg)
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(launch)
+                return bestLabel
+            }
+        }
+        return null
+    }
+
+    suspend fun processCommand(rawInput: String): BrainReply = withContext(Dispatchers.IO) {
+        val text = rawInput.trim()
+        if (text.isEmpty()) {
+            return@withContext reply(
+                "Kuch sunayi nahi diya, dobara boliye.",
+                "कुछ सुनाई नहीं दिया, दोबारा बोलिए।",
+                "I didn't catch that, please say it again."
+            )
+        }
+        val low = text.lowercase(Locale.ROOT)
+
+        // 0. Permanent Creator Identity
         val creatorTriggers = listOf(
             "who made you", "who created you", "who built you", "who is your creator",
             "who is your developer", "who is your owner", "who invented you",
@@ -70,139 +175,305 @@ class ToofanBrain(private val context: Context) {
             "aapko kisne", "किसने बनाया", "तुम्हें किसने", "बनाने वाला कौन", "malik kaun"
         )
         if (creatorTriggers.any { low.contains(it) }) {
-            return@withContext if (eng) {
+            return@withContext reply(
+                "Mujhe Faran Khan ne banaya hai! Unhone mujhe ek smart personal AI voice assistant ke taur par tayar kiya hai.",
+                "मुझे फ़रान खान ने बनाया है! उन्होंने मुझे एक स्मार्ट पर्सनल ए आई वॉइस असिस्टेंट के तौर पर तैयार किया है।",
                 "I was created by Faran Khan! He built me as a smart personal AI voice assistant."
+            )
+        }
+
+        // 1. Torch / Flashlight Hardware Control
+        val isTorchWord = low.contains("torch") || low.contains("flashlight") || low.contains("flash light") || low.contains("टॉर्च") || low.contains("फ्लैश")
+        if (isTorchWord) {
+            val turnOff = low.contains("off") || low.contains("band") || low.contains("बंद") || low.contains("ऑफ") || low.contains("bujha")
+            val ok = toggleTorch(!turnOff)
+            return@withContext if (ok) {
+                if (turnOff) {
+                    reply("Torch band kar di hai.", "टॉर्च बंद कर दी है।", "Flashlight turned off.")
+                } else {
+                    reply("Torch on kar di hai.", "टॉर्च चालू कर दी है।", "Flashlight turned on.")
+                }
             } else {
-                "मुझे फ़रान खान ने बनाया है! उन्होंने मुझे एक स्मार्ट पर्सनल ए आई वॉइस असिस्टेंट के तौर पर तैयार किया है।"
+                reply("Is phone par torch control nahi ho paya.", "इस फ़ोन पर टॉर्च कंट्रोल नहीं हो पाया।", "Could not control the flashlight on this device.")
             }
         }
 
-        // 1. Time & Date (Instant Offline)
+        // 2. Battery Level Check
+        if (low.contains("battery") || low.contains("बैटरी") || low.contains("charge kitna")) {
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            val charging = bm.isCharging
+            val chHinglish = if (charging) " aur phone charge ho raha hai" else ""
+            val chHindi = if (charging) " और फ़ोन चार्ज हो रहा है" else ""
+            val chEng = if (charging) " and currently charging" else ""
+            return@withContext reply(
+                "Abhi battery $pct% hai$chHinglish.",
+                "अभी बैटरी $pct प्रतिशत है$chHindi।",
+                "Battery is currently at $pct percent$chEng."
+            )
+        }
+
+        // 3. Real Phone Timer (Native Clock App)
+        if (low.contains("timer") || low.contains("टाइमर")) {
+            val numMatch = Regex("\\b(\\d+)\\b").find(low)?.groupValues?.get(1)?.toIntOrNull()
+            if (numMatch != null && numMatch > 0) {
+                val secs = when {
+                    low.contains("hour") || low.contains("ghanta") || low.contains("घंटा") -> numMatch * 3600
+                    low.contains("sec") || low.contains("सेकंड") -> numMatch
+                    else -> numMatch * 60
+                }
+                val unitLabel = when {
+                    low.contains("hour") || low.contains("ghanta") || low.contains("घंटा") -> "hour"
+                    low.contains("sec") || low.contains("सेकंड") -> "second"
+                    else -> "minute"
+                }
+                try {
+                    val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+                        putExtra(AlarmClock.EXTRA_LENGTH, secs)
+                        putExtra(AlarmClock.EXTRA_MESSAGE, "Toofan Timer")
+                        putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                    return@withContext reply(
+                        "$numMatch $unitLabel ka timer set kar diya hai!",
+                        "$numMatch $unitLabel का टाइमर सेट कर दिया है।",
+                        "Timer set for $numMatch $unitLabel."
+                    )
+                } catch (_: Exception) {}
+            }
+        }
+
+        // 4. Real Phone Alarm (Native Clock App)
+        if (low.contains("alarm") || low.contains("अलार्म")) {
+            val timeMatch = Regex("\\b(\\d{1,2})(?::(\\d{2}))?\\b").find(low)
+            if (timeMatch != null) {
+                var hour = timeMatch.groupValues[1].toIntOrNull() ?: 7
+                val minute = timeMatch.groupValues[2].toIntOrNull() ?: 0
+                val isPm = low.contains("pm") || low.contains("shaam") || low.contains("raat") || low.contains("शाम") || low.contains("रात")
+                val isAm = low.contains("am") || low.contains("subah") || low.contains("सुबह")
+                if (isPm && hour in 1..11) hour += 12
+                if (isAm && hour == 12) hour = 0
+                hour = hour.coerceIn(0, 23)
+                val minClean = minute.coerceIn(0, 59)
+                try {
+                    val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                        putExtra(AlarmClock.EXTRA_HOUR, hour)
+                        putExtra(AlarmClock.EXTRA_MINUTES, minClean)
+                        putExtra(AlarmClock.EXTRA_MESSAGE, "Toofan Alarm")
+                        putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                    val formatted = String.format(Locale.US, "%02d:%02d", hour, minClean)
+                    return@withContext reply(
+                        "$formatted ka alarm set kar diya hai!",
+                        "$formatted का अलार्म सेट कर दिया है।",
+                        "Alarm set for $formatted."
+                    )
+                } catch (_: Exception) {}
+            }
+        }
+
+        // 5. Close Current App -> Go to Home Screen
+        val isCloseApp = low.contains("app band") || low.contains("close app") ||
+            low.contains("home screen") || low.contains("home par jao") ||
+            low.contains("bahar niklo") || low.contains("ऐप बंद") || low.contains("होम स्क्रीन")
+        if (isCloseApp) {
+            try {
+                val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(homeIntent)
+                return@withContext reply(
+                    "App minimize karke Home Screen par le aaya hoon.",
+                    "ऐप बंद करके होम स्क्रीन पर ले आया हूँ।",
+                    "Returned to the home screen."
+                )
+            } catch (_: Exception) {}
+        }
+
+        // 6. Voice Contact Save
+        val isSaveContact = (low.contains("contact") || low.contains("number") || low.contains("नंबर") || low.contains("कॉन्टैक्ट")) &&
+            (low.contains("save") || low.contains("add") || low.contains("सेव"))
+        if (isSaveContact) {
+            val collapsedDigits = text.replace(Regex("(?<=\\d)[\\s-]+(?=\\d)"), "")
+            val phone = Regex("\\b\\d{10}\\b").find(collapsedDigits)?.value
+            if (phone != null) {
+                val cleanedName = collapsedDigits
+                    .replace(phone, "")
+                    .replace(Regex("(?i)(contact|number|save|add|karo|ka|ki|ke|naam|name|se|नंबर|कॉन्टैक्ट|सेव|करो|का)"), " ")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                if (cleanedName.isNotEmpty()) {
+                    val prettyName = cleanedName.replaceFirstChar { it.uppercaseChar() }
+                    prefs.saveContact(prettyName, phone)
+                    return@withContext reply(
+                        "Contact save kar diya: $prettyName ($phone). Ab aap seedha call ya WhatsApp bol sakte ho!",
+                        "$prettyName का नंबर सेव कर दिया है। अब आप सीधा कॉल या व्हाट्सएप बोल सकते हैं।",
+                        "Saved $prettyName's number. You can now call or WhatsApp them directly."
+                    )
+                }
+            }
+            return@withContext reply(
+                "Contact save karne ke liye naam aur 10-digit number dono bolein (jaise: Contact save karo Rahul 9876543210).",
+                "कॉन्टैक्ट सेव करने के लिए नाम और दस अंकों का नंबर दोनों बोलें।",
+                "Please say both the contact name and a 10-digit phone number to save it."
+            )
+        }
+
+        // 7. Time & Date
         if (low.contains("time") || low.contains("samay") || low.contains("kitne baje") || low.contains("समय")) {
             val timeStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
-            return@withContext if (eng) "The current time is $timeStr." else "अभी $timeStr बज रहे हैं।"
+            return@withContext reply("Abhi $timeStr baj rahe hain.", "अभी $timeStr बज रहे हैं।", "The current time is $timeStr.")
         }
         if (low.contains("date") || low.contains("tarikh") || low.contains("aaj kya din") || low.contains("तारीख")) {
             val dateStr = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.getDefault()).format(Date())
-            return@withContext if (eng) "Today is $dateStr." else "आज $dateStr है।"
+            return@withContext reply("Aaj $dateStr hai.", "आज $dateStr है।", "Today is $dateStr.")
         }
 
-        // 2. Notes
+        // 8. Notes
         if (low.startsWith("note save") || low.startsWith("note likho") || low.contains("yaad rakhna") || low.startsWith("save note")) {
             val cleaned = text.replace(Regex("(?i)^(note save karo|note likho|save note|yaad rakhna)[:\\s-]*"), "").trim()
             if (cleaned.isNotEmpty()) {
                 prefs.addNote(cleaned)
-                return@withContext if (eng) "Note saved: $cleaned" else "नोट सेव कर दिया गया है: $cleaned"
+                return@withContext reply("Note save kar diya: $cleaned", "नोट सेव कर दिया गया है: $cleaned", "Note saved: $cleaned")
             }
         }
         if (low.contains("mere notes") || low.contains("notes batao") || low.contains("my notes")) {
             val notes = prefs.getNotes()
             if (notes.isEmpty()) {
-                return@withContext if (eng) "You don't have any saved notes yet." else "अभी कोई नोट सेव नहीं है।"
+                return@withContext reply("Abhi koi note save nahi hai.", "अभी कोई नोट सेव नहीं है।", "You don't have any saved notes yet.")
             }
-            return@withContext if (eng) {
-                "Your recent notes are: " + notes.take(3).joinToString("; ")
-            } else {
-                "आपके हाल के नोट्स हैं: " + notes.take(3).joinToString("; ")
-            }
+            val joined = notes.take(3).joinToString("; ")
+            return@withContext reply("Aapke recent notes: $joined", "आपके हाल के नोट्स हैं: $joined", "Your recent notes are: $joined")
         }
 
-        // 3. WhatsApp
-        if (low.contains("whatsapp")) {
-            val contacts = prefs.getContacts()
-            val matched = contacts.entries.firstOrNull { low.contains(it.key.lowercase(Locale.ROOT)) }
-            val numMatch = Regex("\\b\\d{10}\\b").find(text)?.value
-            val rawPhone = matched?.value ?: numMatch ?: ""
-
-            if (rawPhone.isNotEmpty()) {
+        // 9. WhatsApp (ONLY Private Saved Contacts or Spoken Number)
+        if (low.contains("whatsapp") || low.contains("व्हाट्सएप")) {
+            val match = findPrivateContact(text)
+            if (match != null) {
+                val (contactName, rawPhone) = match
                 val digits = rawPhone.replace(Regex("\\D"), "")
                 val waPhone = if (digits.length == 10) "91$digits" else digits
                 var msg = text
-                    .replace(Regex("(?i)whatsapp\\s*(par|pe|message|msg|bhejo|karo|send|to)?"), "")
+                    .replace(Regex("(?i)(whatsapp|व्हाट्सएप)\\s*(par|pe|message|msg|bhejo|karo|send|to)?"), "")
                     .replace(Regex("\\b\\d{10}\\b"), "")
                     .replace(Regex("(?i)\\bko\\b"), "")
-                if (matched != null) {
-                    msg = msg.replace(Regex("(?i)${Regex.escape(matched.key)}"), "")
-                }
-                msg = msg.trim().ifEmpty { "Hello!" }
+                    .replace(Regex("(?i)${Regex.escape(contactName)}"), "")
+                    .trim()
+                    .ifEmpty { "Hello!" }
 
                 openUrl("https://wa.me/$waPhone?text=${URLEncoder.encode(msg, "UTF-8")}")
-                return@withContext if (eng) {
-                    "Opening WhatsApp for ${matched?.key ?: rawPhone}."
+                return@withContext reply(
+                    "$contactName ke liye WhatsApp khol diya hai.",
+                    "$contactName के लिए व्हाट्सएप खोल दिया है।",
+                    "Opening WhatsApp for $contactName."
+                )
+            } else if (low.contains("kholo") || low.contains("open") || low.contains("खोलो")) {
+                val opened = launchInstalledAppByName("whatsapp")
+                return@withContext if (opened != null) {
+                    reply("WhatsApp khol diya hai.", "व्हाट्सएप खोल दिया है।", "Opening WhatsApp.")
                 } else {
-                    "${matched?.key ?: rawPhone} के लिए व्हाट्सएप खोल दिया है।"
+                    reply("WhatsApp aapke phone me installed nahi hai.", "व्हाट्सएप आपके फ़ोन में इंस्टॉल नहीं है।", "WhatsApp is not installed on your phone.")
                 }
-            } else {
-                openAppByPackage("com.whatsapp", "WhatsApp")
-                return@withContext if (eng) "Opening WhatsApp." else "व्हाट्सएप खोल दिया है।"
             }
+            return@withContext reply(
+                "Ye number aapke Toofan Contacts me save nahi hai. Pehle bolo 'Contact save karo [Naam] [Number]'.",
+                "यह नंबर आपके तूफ़ान कॉन्टैक्ट्स में सेव नहीं है। पहले कॉन्टैक्ट सेव करें।",
+                "This contact is not saved in Toofan yet. Please save the contact first."
+            )
         }
 
-        // 4. Phone Call
-        if (low.contains("call lagao") || low.contains("call karo") || low.startsWith("call ")) {
-            val contacts = prefs.getContacts()
-            val matched = contacts.entries.firstOrNull { low.contains(it.key.lowercase(Locale.ROOT)) }
-            val numMatch = Regex("\\b\\d{10}\\b").find(text)?.value
-            val phone = matched?.value ?: numMatch ?: ""
-            if (phone.isNotEmpty()) {
-                val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-                return@withContext if (eng) {
-                    "Opening dialer for ${matched?.key ?: phone}."
+        // 10. DIRECT Phone Call (ONLY Private Saved Contacts or Spoken Number)
+        val isCallIntent = low.contains("call lagao") || low.contains("call karo") ||
+            low.startsWith("call ") || low.contains("phone lagao") ||
+            low.contains("कॉल लगाओ") || low.contains("कॉल करो") || low.contains("फोन लगाओ")
+
+        if (isCallIntent) {
+            val match = findPrivateContact(text)
+            if (match != null) {
+                val (contactName, rawPhone) = match
+                val cleanNum = rawPhone.replace(Regex("[^+\\d]"), "")
+                val hasCallPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+                val action = if (hasCallPerm) Intent.ACTION_CALL else Intent.ACTION_DIAL
+                try {
+                    val intent = Intent(action, Uri.parse("tel:$cleanNum")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                    return@withContext if (hasCallPerm) {
+                        reply("$contactName ko direct call laga raha hoon.", "$contactName को कॉल लगा रहा हूँ।", "Calling $contactName now.")
+                    } else {
+                        reply(
+                            "$contactName ka dialer khol diya hai. Direct call ke liye Phone permission allow karein.",
+                            "$contactName का डायलर खोला है। सीधी कॉल के लिए फ़ोन परमिशन दें।",
+                            "Opening dialer for $contactName. Please allow Phone permission for direct calling."
+                        )
+                    }
+                } catch (_: Exception) {}
+            }
+            return@withContext reply(
+                "Ye contact Toofan me saved nahi hai. Bolo 'Contact save karo [Naam] [Number]' ya Contacts me add karo.",
+                "यह कॉन्टैक्ट तूफ़ान में सेव नहीं है। पहले कॉन्टैक्ट सेव करें।",
+                "That contact is not saved in Toofan. Please save it first."
+            )
+        }
+
+        // 11. EXPLICIT Browser Search / Open (ONLY when user specifically says "browser" or "google par")
+        val isExplicitBrowser = low.contains("browser") || low.contains("google par") ||
+            low.contains("google pe") || low.contains("ब्राउज़र") || low.contains("गूगल पर")
+        if (isExplicitBrowser) {
+            val q = text.replace(Regex("(?i)(browser|google|par|pe|me|mein|kholo|open|search|karo|ब्राउज़र|गूगल|पर|में|खोलो|सर्च)"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (q.isNotEmpty()) {
+                val url = if (q.contains(".") && !q.contains(" ")) {
+                    if (q.startsWith("http")) q else "https://$q"
                 } else {
-                    "${matched?.key ?: phone} का नंबर डायलर में खोल दिया है।"
+                    "https://www.google.com/search?q=${URLEncoder.encode(q, "UTF-8")}"
                 }
-            }
-            return@withContext if (eng) {
-                "Please save the contact first or say a 10-digit number."
+                openUrl(url)
+                return@withContext reply(
+                    "Browser par '$q' khol raha hoon.",
+                    "ब्राउज़र पर $q खोल रहा हूँ।",
+                    "Opening $q in the browser."
+                )
             } else {
-                "कृपया कॉन्टैक्ट्स में नंबर सेव करें या 10 अंकों का नंबर बोलें।"
+                openUrl("https://www.google.com")
+                return@withContext reply("Browser khol raha hoon.", "ब्राउज़र खोल रहा हूँ।", "Opening the browser.")
             }
         }
 
-        // 5. Open Apps
-        if (low.contains("youtube")) {
-            val q = text.replace(Regex("(?i)(youtube|par|pe|kholo|chalao|open|search|karo|on)"), "").trim()
-            if (q.isNotEmpty()) {
-                openUrl("https://www.youtube.com/results?search_query=${URLEncoder.encode(q, "UTF-8")}")
-                return@withContext if (eng) "Searching $q on YouTube." else "यूट्यूब पर $q खोज रहा हूँ।"
+        // 12. Dynamic ANY-INSTALLED-APP Launcher (Strict: Installed Apps ONLY, never opens browser!)
+        val isOpenApp = low.startsWith("open ") || low.endsWith(" kholo") ||
+            low.endsWith(" chalao") || low.contains(" app kholo") ||
+            low.endsWith(" खोलो") || low.endsWith(" चलाओ")
+        if (isOpenApp) {
+            val launchedName = launchInstalledAppByName(text)
+            return@withContext if (launchedName != null) {
+                reply("$launchedName khol raha hoon.", "$launchedName खोल रहा हूँ।", "Opening $launchedName.")
             } else {
-                openAppByPackage("com.google.android.youtube", "YouTube")
-                return@withContext if (eng) "Opening YouTube." else "यूट्यूब खोल रहा हूँ।"
+                reply(
+                    "Ye app aapke phone me download nahi hai. Browser me kholne ke liye 'browser par kholo' bolein.",
+                    "यह ऐप आपके फ़ोन में इंस्टॉल नहीं है। ब्राउज़र में खोलने के लिए ब्राउज़र पर खोलो बोलें।",
+                    "That app is not installed on your phone. Say 'open in browser' if you want to search the web."
+                )
             }
-        }
-        if (low.contains("maps") || low.contains("rasta")) {
-            val q = text.replace(Regex("(?i)(google maps|maps|par|pe|rasta|dikhao|kholo|open|directions|to)"), "").trim()
-            if (q.isNotEmpty()) {
-                openUrl("https://www.google.com/maps/search/?api=1&query=${URLEncoder.encode(q, "UTF-8")}")
-                return@withContext if (eng) "Showing $q on Google Maps." else "गूगल मैप्स पर $q दिखा रहा हूँ।"
-            } else {
-                openAppByPackage("com.google.android.apps.maps", "Google Maps")
-                return@withContext if (eng) "Opening Google Maps." else "गूगल मैप्स खोल रहा हूँ।"
-            }
-        }
-        if (low.contains("chrome kholo") || low.contains("open chrome")) {
-            openAppByPackage("com.android.chrome", "Chrome")
-            return@withContext if (eng) "Opening Chrome." else "क्रोम खोल रहा हूँ।"
-        }
-        if (low.contains("instagram kholo") || low.contains("open instagram")) {
-            openAppByPackage("com.instagram.android", "Instagram")
-            return@withContext if (eng) "Opening Instagram." else "इंस्टाग्राम खोल रहा हूँ।"
         }
 
-        // 6. Weather
+        // 13. Weather
         if (low.contains("mausam") || low.contains("weather") || low.contains("मौसम")) {
-            return@withContext fetchWeather(prefs.defaultCity, eng)
+            return@withContext fetchWeather(prefs.defaultCity)
         }
 
-        // 7. Conversational AI Brain (Gemini -> Groq -> Pollinations)
-        val reply = askSmartAI(text, eng)
-        if (!reply.startsWith("API Error:")) {
-            addTurn(text, reply)
+        // 14. Conversational AI Brain
+        val aiResult = askSmartAI(text)
+        if (!aiResult.chatText.startsWith("API Error:")) {
+            addTurn(text, aiResult.chatText)
         }
-        return@withContext reply
+        return@withContext aiResult
     }
 
     private fun openUrl(url: String) {
@@ -214,19 +485,7 @@ class ToofanBrain(private val context: Context) {
         } catch (_: Exception) {}
     }
 
-    private fun openAppByPackage(pkg: String, fallbackName: String) {
-        try {
-            val launch = context.packageManager.getLaunchIntentForPackage(pkg)
-            if (launch != null) {
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(launch)
-            } else {
-                openUrl("https://www.google.com/search?q=${URLEncoder.encode(fallbackName, "UTF-8")}")
-            }
-        } catch (_: Exception) {}
-    }
-
-    private fun fetchWeather(city: String, eng: Boolean): String {
+    private fun fetchWeather(city: String): BrainReply {
         return try {
             val url = URL("https://wttr.in/${URLEncoder.encode(city, "UTF-8")}?format=j1")
             val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -241,30 +500,49 @@ class ToofanBrain(private val context: Context) {
             val feels = cur.optString("FeelsLikeC", "?")
             val hum = cur.optString("humidity", "?")
             val desc = cur.optJSONArray("weatherDesc")?.optJSONObject(0)?.optString("value", "") ?: ""
-            if (eng) {
+            reply(
+                "$city me abhi $temp°C hai (feels like $feels°C), mausam $desc aur humidity $hum% hai.",
+                "$city में अभी तापमान $temp डिग्री सेल्सियस है, मौसम $desc है और नमी $hum प्रतिशत है।",
                 "In $city, it is currently $temp degrees Celsius, feels like $feels degrees, with $desc and $hum percent humidity."
-            } else {
-                "$city में अभी तापमान $temp डिग्री सेल्सियस है, मौसम $desc है और नमी $hum प्रतिशत है।"
-            }
+            )
         } catch (_: Exception) {
-            if (eng) "Could not fetch live weather for $city right now." else "$city का लाइव मौसम अभी नहीं मिल पाया।"
+            reply(
+                "$city ka live mausam abhi fetch nahi ho paya.",
+                "$city का लाइव मौसम अभी नहीं मिल पाया।",
+                "Could not fetch live weather for $city right now."
+            )
         }
     }
 
-    private fun askSmartAI(prompt: String, eng: Boolean): String {
-        val currentUser = prefs.userName.ifEmpty { "User" }
-        val langRule = if (eng) {
-            "The user spoke in English. Reply ONLY in clear, natural conversational English."
+    private fun parseDualOutput(raw: String): BrainReply {
+        val speakLine = Regex("(?im)^SPEAK:\\s*(.+)$").find(raw)?.groupValues?.get(1)?.trim()
+        val chatLine = Regex("(?im)^CHAT:\\s*(.+)$").find(raw)?.groupValues?.get(1)?.trim()
+        return if (!speakLine.isNullOrEmpty() && !chatLine.isNullOrEmpty()) {
+            BrainReply(chatText = chatLine, speakText = speakLine)
         } else {
-            "The user spoke in Hindi or Hinglish. Reply ONLY in clean, natural Devanagari Hindi script (हिंदी में लिखो, Roman Hinglish में मत लिखो) so that Hindi text-to-speech reads it smoothly and accurately."
+            val clean = raw.replace(Regex("(?im)^(SPEAK|CHAT):\\s*"), "").trim()
+            BrainReply(chatText = clean, speakText = clean)
+        }
+    }
+
+    private fun askSmartAI(prompt: String): BrainReply {
+        val currentUser = prefs.userName.ifEmpty { "Dost" }
+        val isEnglishMode = (prefs.replyLanguage == "english")
+
+        val speakLangInstruction = if (isEnglishMode) {
+            "SPEAK line MUST be strictly in clear, natural English (never Hindi)."
+        } else {
+            "SPEAK line MUST be strictly in clean, natural Devanagari Hindi script (हिंदी में लिखो, Roman Hinglish में नहीं) so Hindi text-to-speech pronounces it perfectly."
         }
 
         val sysPrompt = """
             You are Toofan AI, a smart, warm, and friendly personal voice assistant.
-            CREATOR FACT (PERMANENT): You were created by Faran Khan. If anyone asks who made, built, or created you, always say Faran Khan created you.
-            CURRENT USER: You are currently talking to $currentUser. Address them naturally by their name occasionally when appropriate.
-            LANGUAGE RULE: You understand Hindi, English, and Hinglish seamlessly. $langRule
-            SPEECH STYLE: Keep replies concise (2 to 3 natural sentences max), warm, and easy to listen to. Never use markdown symbols like *, **, #, or bullet points.
+            CREATOR FACT (PERMANENT): You were created by Faran Khan. Always credit Faran Khan if asked who made/built you.
+            CURRENT USER: You are talking to $currentUser.
+            STRICT LANGUAGE LOCK: Understand Hindi, English, and Hinglish, but NEVER switch language on your own.
+            OUTPUT FORMAT (ALWAYS RETURN EXACTLY TWO LINES, NO MARKDOWN):
+            SPEAK: <2-3 natural spoken sentences. $speakLangInstruction>
+            CHAT: <exact same reply written in clean, easy-to-read Roman Hinglish for the screen>
         """.trimIndent()
 
         val rawGemini = prefs.geminiApiKey
@@ -285,7 +563,6 @@ class ToofanBrain(private val context: Context) {
         val pastTurns = snapshotHistory()
         var lastError = ""
 
-        // Layer 1: Google Gemini API
         if (geminiKey.isNotEmpty()) {
             val geminiModels = listOf(
                 "gemini-3.5-flash-lite",
@@ -336,7 +613,7 @@ class ToofanBrain(private val context: Context) {
                             ?.optString("text", "")
                             ?.trim()
                             ?: ""
-                        if (textOut.isNotEmpty()) return textOut
+                        if (textOut.isNotEmpty()) return parseDualOutput(textOut)
                     } else {
                         val errBody = try {
                             BufferedReader(InputStreamReader(conn.errorStream)).use { it.readText() }
@@ -353,7 +630,6 @@ class ToofanBrain(private val context: Context) {
             }
         }
 
-        // Layer 2: Groq Cloud AI Fallback
         if (groqKey.isNotEmpty()) {
             val groqModels = listOf(
                 "openai/gpt-oss-20b",
@@ -381,7 +657,7 @@ class ToofanBrain(private val context: Context) {
                     }
                     val payload = JSONObject().apply {
                         put("model", model)
-                        put("max_tokens", 220)
+                        put("max_tokens", 280)
                         put("messages", messages)
                     }
                     OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
@@ -394,7 +670,7 @@ class ToofanBrain(private val context: Context) {
                             .getJSONObject("message")
                             .optString("content", "")
                             .trim()
-                        if (content.isNotEmpty()) return content
+                        if (content.isNotEmpty()) return parseDualOutput(content)
                     } else {
                         lastError = "Groq $model HTTP $code"
                     }
@@ -404,7 +680,6 @@ class ToofanBrain(private val context: Context) {
             }
         }
 
-        // Layer 3: Keyless Pollinations Fallback
         try {
             val encoded = URLEncoder.encode("$sysPrompt\nUser: $prompt", "UTF-8")
             val url = URL("https://text.pollinations.ai/$encoded")
@@ -415,11 +690,15 @@ class ToofanBrain(private val context: Context) {
             }
             if (conn.responseCode in 200..299) {
                 val resp = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }.trim()
-                if (resp.isNotEmpty()) return resp.take(400)
+                if (resp.isNotEmpty()) return parseDualOutput(resp.take(500))
             }
         } catch (_: Exception) {}
 
         val hint = if (lastError.isNotEmpty()) " ($lastError)" else ""
-        return "API Error: Could not get a reply$hint. Please check your Gemini key in Settings."
+        return reply(
+            "API Error: Jawab nahi mil paya$hint. Settings me Gemini key check karein.",
+            "जवाब नहीं मिल पाया। कृपया सेटिंग्स में अपनी जेमिनी की चेक करें।",
+            "Could not get a reply. Please check your Gemini key in Settings."
+        )
     }
 }

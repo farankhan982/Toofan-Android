@@ -1,13 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp"
-    android:height="48dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Deep Black Circular Base -->
     <path
-        android:fillColor="#2563EB"
-        android:pathData="M12,2A10,10 0 1,0 22,12A10,10 0 0,0 12,2Z" />
+        android:fillColor="#07070A"
+        android:pathData="M54,4 A50,50 0 1,0 54,104 A50,50 0 1,0 54,4 Z" />
+
+    <!-- Outer Golden Ring -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M13,5L7,13H11.5L10.5,19L17,11H12.5L13,5Z" />
+        android:strokeColor="#FFB703"
+        android:strokeWidth="3.5"
+        android:pathData="M54,9 A45,45 0 1,0 54,99 A45,45 0 1,0 54,9 Z" />
+
+    <!-- Inner Fiery Orange Tech Ring -->
+    <path
+        android:strokeColor="#EA580C"
+        android:strokeWidth="2.5"
+        android:pathData="M54,18 A36,36 0 1,0 54,90 A36,36 0 1,0 54,18 Z" />
+
+    <!-- Glowing Amber Core Halo -->
+    <path
+        android:fillColor="#38FFB703"
+        android:pathData="M54,24 A30,30 0 1,0 54,84 A30,30 0 1,0 54,24 Z" />
+
+    <!-- Sharp Golden-White Toofan Lightning Bolt -->
+    <path
+        android:fillColor="#FFB703"
+        android:pathData="M59,23 L35,57 L52,57 L47,85 L73,49 L56,49 Z" />
+    <path
+        android:fillColor="#FFFBEB"
+        android:pathData="M57,29 L41,54 L53,54 L50,76 L67,52 L55,52 Z" />
 </vector>
