@@ -1,163 +1,214 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="#0B1120">
+    android:background="#000000">
 
-    <!-- Header -->
+    <!-- Full-Screen Golden JARVIS Solar Core -->
+    <com.farankhan.toofan.ToofanOrbView
+        android:id="@+id/orbView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- Foreground HUD Overlay -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:padding="14dp"
-        android:background="#0F172A">
+        android:layout_height="match_parent"
+        android:orientation="vertical">
 
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Toofan AI"
-                android:textColor="#FFFFFF"
-                android:textSize="18sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tvStatus"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Background Service: OFF"
-                android:textColor="#94A3B8"
-                android:textSize="12sp" />
-        </LinearLayout>
-
-        <Button
-            android:id="@+id/btnContacts"
-            android:layout_width="wrap_content"
-            android:layout_height="38dp"
-            android:text="Contacts"
-            android:textAllCaps="false"
-            android:textSize="12sp"
-            android:backgroundTint="#1E293B"
-            android:textColor="#E2E8F0"
-            android:layout_marginEnd="6dp" />
-
-        <Button
-            android:id="@+id/btnSettings"
-            android:layout_width="wrap_content"
-            android:layout_height="38dp"
-            android:text="Settings"
-            android:textAllCaps="false"
-            android:textSize="12sp"
-            android:backgroundTint="#1E293B"
-            android:textColor="#E2E8F0" />
-    </LinearLayout>
-
-    <!-- Background Control Card -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="14dp"
-        android:layout_margin="12dp"
-        android:background="#1E293B">
-
-        <Button
-            android:id="@+id/btnToggleService"
-            android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:text="Start Background Listening (Wake Word: Toofan)"
-            android:textAllCaps="false"
-            android:textSize="14sp"
-            android:textStyle="bold"
-            android:backgroundTint="#2563EB"
-            android:textColor="#FFFFFF" />
-
+        <!-- Top Minimal HUD Bar -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:layout_marginTop="8dp">
+            android:gravity="center_vertical"
+            android:paddingHorizontal="16dp"
+            android:paddingTop="14dp"
+            android:paddingBottom="10dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="T O O F A N"
+                    android:textColor="#FFB703"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="STANDBY • TAP ORB TO START"
+                    android:textColor="#FDBA74"
+                    android:textSize="11sp" />
+            </LinearLayout>
 
             <Button
-                android:id="@+id/btnBattery"
-                android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_weight="1"
-                android:text="Battery Unrestricted"
+                android:id="@+id/btnContacts"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:text="Contacts"
                 android:textAllCaps="false"
                 android:textSize="11sp"
-                android:backgroundTint="#334155"
-                android:textColor="#CBD5E1"
+                android:backgroundTint="#26FFB703"
+                android:textColor="#FDE68A"
+                android:layout_marginEnd="5dp" />
+
+            <Button
+                android:id="@+id/btnSettings"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:text="Settings"
+                android:textAllCaps="false"
+                android:textSize="11sp"
+                android:backgroundTint="#26FFB703"
+                android:textColor="#FDE68A" />
+        </LinearLayout>
+
+        <!-- Spacer over Center Orb (Tap passes through to Orb!) -->
+        <View
+            android:id="@+id/orbTapZone"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true" />
+
+        <!-- Slide-Up Chat Drawer (Hidden by default so Orb shines!) -->
+        <LinearLayout
+            android:id="@+id/chatDrawer"
+            android:layout_width="match_parent"
+            android:layout_height="230dp"
+            android:orientation="vertical"
+            android:background="#D90B0A08"
+            android:padding="12dp"
+            android:layout_marginHorizontal="12dp"
+            android:layout_marginBottom="8dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingBottom="6dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="CONVERSATION LOG"
+                    android:textColor="#FFB703"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnClearLog"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:text="Clear"
+                    android:textAllCaps="false"
+                    android:textSize="11sp"
+                    android:backgroundTint="#33FB8500"
+                    android:textColor="#FED7AA" />
+            </LinearLayout>
+
+            <ScrollView
+                android:id="@+id/scrollChat"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1">
+
+                <TextView
+                    android:id="@+id/tvChatLog"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Toofan: Namaste Faran! Orb par tap karke background listening on karo, aur 'Toofan' bolkar baat karo.\n"
+                    android:textColor="#FEF3C7"
+                    android:textSize="13sp"
+                    android:lineSpacingExtra="4dp" />
+            </ScrollView>
+        </LinearLayout>
+
+        <!-- Action Pills Row -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center"
+            android:paddingHorizontal="12dp"
+            android:paddingBottom="6dp">
+
+            <Button
+                android:id="@+id/btnToggleService"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:text="Start Mic"
+                android:textAllCaps="false"
+                android:textSize="11sp"
+                android:backgroundTint="#EA580C"
+                android:textColor="#FFFFFF"
                 android:layout_marginEnd="6dp" />
 
             <Button
-                android:id="@+id/btnClearLog"
-                android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_weight="1"
-                android:text="Clear Chat"
+                android:id="@+id/btnToggleChat"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:text="Chat"
                 android:textAllCaps="false"
                 android:textSize="11sp"
-                android:backgroundTint="#334155"
-                android:textColor="#CBD5E1" />
+                android:backgroundTint="#33FFB703"
+                android:textColor="#FDE68A"
+                android:layout_marginEnd="6dp" />
+
+            <Button
+                android:id="@+id/btnBattery"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:text="Battery"
+                android:textAllCaps="false"
+                android:textSize="11sp"
+                android:backgroundTint="#33FFB703"
+                android:textColor="#FDE68A" />
         </LinearLayout>
-    </LinearLayout>
 
-    <!-- Chat Log -->
-    <ScrollView
-        android:id="@+id/scrollChat"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:paddingHorizontal="14dp">
-
-        <TextView
-            android:id="@+id/tvChatLog"
+        <!-- Bottom Text Input Bar -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Toofan: Namaste! Upar 'Start Background Listening' dabao aur 'Toofan' bolkar baat karo, ya neeche type karo.\n"
-            android:textColor="#E2E8F0"
-            android:textSize="14sp"
-            android:lineSpacingExtra="4dp" />
-    </ScrollView>
+            android:orientation="horizontal"
+            android:padding="10dp"
+            android:background="#CC090806">
 
-    <!-- Bottom Text Input -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:padding="10dp"
-        android:background="#0F172A">
+            <EditText
+                android:id="@+id/etCommand"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:hint="Toofan se kuch bhi poocho..."
+                android:textColorHint="#9A7B4F"
+                android:textColor="#FFFBEB"
+                android:background="#1A150E"
+                android:paddingHorizontal="14dp"
+                android:textSize="14sp"
+                android:imeOptions="actionSend"
+                android:inputType="text" />
 
-        <EditText
-            android:id="@+id/etCommand"
-            android:layout_width="0dp"
-            android:layout_height="44dp"
-            android:layout_weight="1"
-            android:hint="Type command (Hinglish)..."
-            android:textColorHint="#64748B"
-            android:textColor="#FFFFFF"
-            android:background="#1E293B"
-            android:paddingHorizontal="12dp"
-            android:textSize="14sp"
-            android:imeOptions="actionSend"
-            android:inputType="text" />
-
-        <Button
-            android:id="@+id/btnSend"
-            android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:text="Send"
-            android:textAllCaps="false"
-            android:layout_marginStart="8dp"
-            android:backgroundTint="#2563EB"
-            android:textColor="#FFFFFF" />
+            <Button
+                android:id="@+id/btnSend"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:text="Send"
+                android:textAllCaps="false"
+                android:layout_marginStart="8dp"
+                android:backgroundTint="#D97706"
+                android:textColor="#FFFFFF" />
+        </LinearLayout>
     </LinearLayout>
-</LinearLayout>
+</FrameLayout>

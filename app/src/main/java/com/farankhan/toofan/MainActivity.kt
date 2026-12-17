@@ -27,10 +27,13 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: ToofanPrefs
     private lateinit var brain: ToofanBrain
+    private lateinit var orbView: ToofanOrbView
     private lateinit var tvStatus: TextView
     private lateinit var tvChatLog: TextView
     private lateinit var scrollChat: ScrollView
+    private lateinit var chatDrawer: LinearLayout
     private lateinit var btnToggleService: Button
+    private lateinit var btnToggleChat: Button
     private lateinit var etCommand: EditText
 
     private val permRequestCode = 2001
@@ -42,12 +45,16 @@ class MainActivity : AppCompatActivity() {
         prefs = ToofanPrefs(this)
         brain = ToofanBrain(this)
 
+        orbView = findViewById(R.id.orbView)
         tvStatus = findViewById(R.id.tvStatus)
         tvChatLog = findViewById(R.id.tvChatLog)
         scrollChat = findViewById(R.id.scrollChat)
+        chatDrawer = findViewById(R.id.chatDrawer)
         btnToggleService = findViewById(R.id.btnToggleService)
+        btnToggleChat = findViewById(R.id.btnToggleChat)
         etCommand = findViewById(R.id.etCommand)
 
+        val orbTapZone: View = findViewById(R.id.orbTapZone)
         val btnSend: Button = findViewById(R.id.btnSend)
         val btnSettings: Button = findViewById(R.id.btnSettings)
         val btnContacts: Button = findViewById(R.id.btnContacts)
@@ -65,16 +72,34 @@ class MainActivity : AppCompatActivity() {
                 appendLog(line)
             }
         }
+        ToofanBus.onOrbState = { orbState ->
+            runOnUiThread {
+                orbView.setOrbState(orbState)
+            }
+        }
 
-        btnToggleService.setOnClickListener {
-            if (ToofanBus.isRunning) {
-                stopToofanService()
-            } else {
-                if (hasRequiredPermissions()) {
-                    startToofanService()
-                } else {
-                    requestRequiredPermissions()
+        // Tap Golden Orb: if speaking -> stop speech; else start/stop listening!
+        orbTapZone.setOnClickListener {
+            if (ToofanBus.isSpeaking) {
+                val stopSpeech = Intent(this, ToofanService::class.java).apply {
+                    action = ToofanService.ACTION_STOP_SPEAKING
                 }
+                startService(stopSpeech)
+            } else {
+                toggleListening()
+            }
+        }
+
+        btnToggleService.setOnClickListener { toggleListening() }
+
+        btnToggleChat.setOnClickListener {
+            if (chatDrawer.visibility == View.VISIBLE) {
+                chatDrawer.visibility = View.GONE
+                btnToggleChat.text = "Chat"
+            } else {
+                chatDrawer.visibility = View.VISIBLE
+                btnToggleChat.text = "Hide Chat"
+                scrollChat.post { scrollChat.fullScroll(View.FOCUS_DOWN) }
             }
         }
 
@@ -82,6 +107,8 @@ class MainActivity : AppCompatActivity() {
             val cmd = etCommand.text.toString().trim()
             if (cmd.isNotEmpty()) {
                 etCommand.setText("")
+                chatDrawer.visibility = View.VISIBLE
+                btnToggleChat.text = "Hide Chat"
                 if (ToofanBus.isRunning) {
                     val intent = Intent(this, ToofanService::class.java).apply {
                         action = ToofanService.ACTION_TEXT_CMD
@@ -90,11 +117,13 @@ class MainActivity : AppCompatActivity() {
                     startService(intent)
                 } else {
                     appendLog("You: $cmd")
-                    tvStatus.text = "Thinking..."
+                    tvStatus.text = "THINKING..."
+                    orbView.setOrbState(ToofanOrbView.OrbState.THINKING)
                     CoroutineScope(Dispatchers.Main).launch {
                         val reply = brain.processCommand(cmd)
                         appendLog("Toofan: $reply")
-                        tvStatus.text = "Background Service: OFF"
+                        tvStatus.text = "STANDBY • TAP ORB TO START"
+                        orbView.setOrbState(ToofanOrbView.OrbState.OFF)
                     }
                 }
             }
@@ -117,6 +146,19 @@ class MainActivity : AppCompatActivity() {
         }
 
         syncToggleButton()
+        orbView.setOrbState(if (ToofanBus.isRunning) ToofanOrbView.OrbState.STANDBY else ToofanOrbView.OrbState.OFF)
+    }
+
+    private fun toggleListening() {
+        if (ToofanBus.isRunning) {
+            stopToofanService()
+        } else {
+            if (hasRequiredPermissions()) {
+                startToofanService()
+            } else {
+                requestRequiredPermissions()
+            }
+        }
     }
 
     private fun appendLog(line: String) {
@@ -126,11 +168,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncToggleButton() {
         if (ToofanBus.isRunning) {
-            btnToggleService.text = "Stop Background Listening"
+            btnToggleService.text = "Stop Mic"
             btnToggleService.backgroundTintList = ContextCompat.getColorStateList(this, android.R.color.holo_red_dark)
         } else {
-            btnToggleService.text = "Start Background Listening (Wake Word: ${prefs.wakeWord})"
-            btnToggleService.backgroundTintList = ContextCompat.getColorStateList(this, android.R.color.holo_blue_dark)
+            btnToggleService.text = "Start Mic"
+            btnToggleService.backgroundTintList = ContextCompat.getColorStateList(this, android.R.color.holo_orange_dark)
         }
     }
 
@@ -172,7 +214,8 @@ class MainActivity : AppCompatActivity() {
     private fun stopToofanService() {
         stopService(Intent(this, ToofanService::class.java))
         ToofanBus.isRunning = false
-        tvStatus.text = "Background Service: OFF"
+        orbView.setOrbState(ToofanOrbView.OrbState.OFF)
+        tvStatus.text = "STANDBY • TAP ORB TO START"
         syncToggleButton()
     }
 
