@@ -447,8 +447,8 @@ class ToofanBrain(private val context: Context) {
         }
 
         // 12. Dynamic ANY-INSTALLED-APP Launcher (Strict: Installed Apps ONLY, never opens browser!)
-        val isOpenApp = low.startsWith("open ") || low.endsWith(" kholo") ||
-            low.endsWith(" chalao") || low.contains(" app kholo") ||
+        val isOpenApp = low.startsWith("open , kholo khol chalao, start launch") || low.endsWith(" kholo kholo khol chalao, start launch") ||
+            low.endsWith(" chalao,kholo khol chalao, start launch") || low.contains(" app kholo,kholo khol chalao, start launch") ||
             low.endsWith(" खोलो") || low.endsWith(" चलाओ")
         if (isOpenApp) {
             val launchedName = launchInstalledAppByName(text)
