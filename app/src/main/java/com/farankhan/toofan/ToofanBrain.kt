@@ -1,14 +1,18 @@
 package com.farankhan.toofan
 
 import android.Manifest
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.provider.AlarmClock
+import android.provider.Settings
+import android.text.Html
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -98,15 +102,141 @@ class ToofanBrain(private val context: Context) {
         }
     }
 
-    // Bulletproof Installed-App Launcher (case-insensitive, word-order free, NEVER opens browser!)
+    private fun goHomeScreen(): BrainReply {
+        return try {
+            val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(homeIntent)
+            reply(
+                "App minimize karke Home Screen par le aaya hoon.",
+                "ऐप बंद करके होम स्क्रीन पर ले आया हूँ।",
+                "Returned to the home screen."
+            )
+        } catch (_: Exception) {
+            reply(
+                "Home screen par jaane me dikkat aayi.",
+                "होम स्क्रीन पर जाने में दिक्कत आई।",
+                "Could not return to the home screen."
+            )
+        }
+    }
+
+    private fun openSystemSettings(action: String, label: String, fallbackAction: String? = null): BrainReply {
+        return try {
+            val intent = Intent(action).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            context.startActivity(intent)
+            reply("$label khol raha hoon.", "$label खोल रहा हूँ।", "Opening $label.")
+        } catch (_: Exception) {
+            if (fallbackAction != null) {
+                try {
+                    val fb = Intent(fallbackAction).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                    context.startActivity(fb)
+                    return reply("$label khol raha hoon.", "$label खोल रहा हूँ।", "Opening $label.")
+                } catch (_: Exception) {}
+            }
+            reply(
+                "$label settings abhi nahi khul paayi.",
+                "$label सेटिंग्स अभी नहीं खुल पाईं।",
+                "Could not open $label settings right now."
+            )
+        }
+    }
+
+    private fun handleVolumeAction(action: String, percent: Int? = null): BrainReply {
+        return try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+
+            when (action) {
+                "PERCENT" -> {
+                    val p = (percent ?: 50).coerceIn(0, 100)
+                    val target = ((maxVol * p) / 100f).toInt().coerceIn(0, maxVol)
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+                    reply("Volume $p% set kar diya hai.", "वॉल्यूम $p प्रतिशत सेट कर दिया है।", "Volume set to $p percent.")
+                }
+                "UP" -> {
+                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                    val nowPct = (am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100) / maxVol
+                    reply("Volume badha diya hai ($nowPct%).", "वॉल्यूम बढ़ा दिया है।", "Volume increased to $nowPct percent.")
+                }
+                "DOWN" -> {
+                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                    val nowPct = (am.getStreamVolume(AudioManager.STREAM_MUSIC) * 100) / maxVol
+                    reply("Volume kam kar diya hai ($nowPct%).", "वॉल्यूम कम कर दिया है।", "Volume lowered to $nowPct percent.")
+                }
+                "MAX" -> {
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, maxVol, AudioManager.FLAG_SHOW_UI)
+                    reply("Volume full (100%) kar diya hai.", "वॉल्यूम पूरा कर दिया है।", "Volume set to maximum.")
+                }
+                "MUTE" -> {
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
+                    reply("Media volume mute kar diya hai.", "मीडिया वॉल्यूम म्यूट कर दिया है।", "Media volume muted.")
+                }
+                "UNMUTE", "RING" -> {
+                    if (nm.isNotificationPolicyAccessGranted) {
+                        am.ringerMode = AudioManager.RINGER_MODE_NORMAL
+                    }
+                    val current = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    if (current == 0) {
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC, (maxVol / 2).coerceAtLeast(1), AudioManager.FLAG_SHOW_UI)
+                    }
+                    reply("Phone ring/normal mode me kar diya hai.", "फ़ोन को रिंग मोड में कर दिया है।", "Phone switched to normal ring mode.")
+                }
+                "VIBRATE" -> {
+                    if (!nm.isNotificationPolicyAccessGranted) {
+                        val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        try { context.startActivity(intent) } catch (_: Exception) {}
+                        return reply(
+                            "Vibrate/Silent mode ke liye Do Not Disturb access allow karein, settings khol di hai.",
+                            "वाइब्रेट मोड के लिए डू नॉट डिस्टर्ब परमिशन चालू करें, सेटिंग्स खोल दी हैं।",
+                            "Please allow Do Not Disturb access for vibrate mode. I opened the settings."
+                        )
+                    }
+                    am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+                    reply("Phone vibrate mode me kar diya hai.", "फ़ोन वाइब्रेट मोड में कर दिया है।", "Phone switched to vibrate mode.")
+                }
+                "SILENT" -> {
+                    if (!nm.isNotificationPolicyAccessGranted) {
+                        val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        try { context.startActivity(intent) } catch (_: Exception) {}
+                        return reply(
+                            "Silent mode ke liye Do Not Disturb access allow karein, settings khol di hai.",
+                            "साइलेंट मोड के लिए डू नॉट डिस्टर्ब परमिशन चालू करें, सेटिंग्स खोल दी हैं।",
+                            "Please allow Do Not Disturb access for silent mode. I opened the settings."
+                        )
+                    }
+                    am.ringerMode = AudioManager.RINGER_MODE_SILENT
+                    reply("Phone silent mode me kar diya hai.", "फ़ोन साइलेंट मोड में कर दिया है।", "Phone switched to silent mode.")
+                }
+                else -> reply("Volume control nahi ho paya.", "वॉल्यूम कंट्रोल नहीं हो पाया।", "Could not adjust volume.")
+            }
+        } catch (_: SecurityException) {
+            reply(
+                "Silent/Vibrate mode ke liye Do Not Disturb permission chahiye.",
+                "साइलेंट या वाइब्रेट मोड के लिए डू नॉट डिस्टर्ब परमिशन चाहिए।",
+                "Do Not Disturb permission is required to change ringer mode."
+            )
+        } catch (_: Exception) {
+            reply("Volume control nahi ho paya.", "वॉल्यूम कंट्रोल नहीं हो पाया।", "Could not adjust volume.")
+        }
+    }
+
+    // Bulletproof Installed-App Launcher (case-insensitive, fuzzy Hinglish, NEVER opens browser!)
     private fun launchInstalledAppByName(rawQuery: String): String? {
         val cleaned = rawQuery.lowercase(Locale.ROOT)
             .replace(Regex("[.,!?]+"), " ")
             .replace(
-                Regex("(?i)\\b(open|kholo|khol|chalao|chala|start|launch|karo|kro|kr|kardo|krdo|do|please|pls|app|bhai|yaar|sir|toofan|tufan|mere|mera|phone|me|mein|par|pe|zara|ko)\\b"),
+                Regex("(?i)\\b(open|kholo|kholdo|khol|khul|chalao|chlao|chala|chla|start|launch|karo|kro|kr|kardo|krdo|do|please|pls|app|bhai|yaar|sir|toofan|tufan|mere|mera|phone|me|mein|par|pe|zara|ko|se)\\b"),
                 " "
             )
-            .replace(Regex("(जरा|खोलो|खोल|चलाओ|करो|ऐप|भाई|यार|दो)"), " ")
+            .replace(Regex("(जरा|खोलो|खोलदो|खोल|चलाओ|चला|करो|ऐप|भाई|यार|दो)"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
 
@@ -223,6 +353,63 @@ class ToofanBrain(private val context: Context) {
         return null
     }
 
+    private fun fetchLiveNews(topic: String = ""): BrainReply {
+        return try {
+            val isEnglish = prefs.replyLanguage == "english"
+            val langParams = if (isEnglish) "hl=en-IN&gl=IN&ceid=IN:en" else "hl=hi&gl=IN&ceid=IN:hi"
+            val cleanTopic = topic.trim()
+            val urlStr = if (cleanTopic.isNotEmpty()) {
+                "https://news.google.com/rss/search?q=${URLEncoder.encode(cleanTopic, "UTF-8")}&$langParams"
+            } else {
+                "https://news.google.com/rss?$langParams"
+            }
+
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8000
+                readTimeout = 8000
+                setRequestProperty("User-Agent", "Mozilla/5.0 ToofanAI-Android")
+            }
+            val xml = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+
+            val itemRegex = Regex("<item>.*?</item>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+            val titleRegex = Regex("<title>(?:<!\\[CDATA\\[)?(.*?)(?:\\]\\]>)?</title>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+
+            val headlines = itemRegex.findAll(xml)
+                .mapNotNull { m ->
+                    val rawTitle = titleRegex.find(m.value)?.groupValues?.get(1)?.trim() ?: return@mapNotNull null
+                    val decoded = Html.fromHtml(rawTitle, Html.FROM_HTML_MODE_LEGACY).toString().trim()
+                    val clean = decoded.substringBeforeLast(" - ").trim()
+                    if (clean.isNotEmpty()) clean else null
+                }
+                .take(4)
+                .toList()
+
+            if (headlines.isEmpty()) {
+                return reply(
+                    "Abhi news headlines nahi mil paayi, thodi der baad try karein.",
+                    "अभी ताज़ा खबरें नहीं मिल पाईं, थोड़ी देर बाद कोशिश करें।",
+                    "Could not fetch live news headlines right now."
+                )
+            }
+
+            val numbered = headlines.mapIndexed { i, h -> "${i + 1}. $h" }.joinToString("\n")
+            val spokenList = headlines.take(3).joinToString(". ")
+            val header = if (cleanTopic.isNotEmpty()) "$cleanTopic ki taaza khabrein:" else "Aaj ki top headlines:"
+
+            reply(
+                "$header\n$numbered",
+                if (cleanTopic.isNotEmpty()) "$cleanTopic की ताज़ा खबरें हैं: $spokenList" else "आज की मुख्य खबरें हैं: $spokenList",
+                if (cleanTopic.isNotEmpty()) "Here are the latest headlines on $cleanTopic: $spokenList" else "Here are today's top headlines: $spokenList"
+            )
+        } catch (_: Exception) {
+            reply(
+                "Live news abhi load nahi ho paayi. Internet connection check karein.",
+                "लाइव न्यूज़ अभी लोड नहीं हो पाई। कृपया इंटरनेट कनेक्शन चेक करें।",
+                "Could not load live news right now. Please check your internet connection."
+            )
+        }
+    }
+
     suspend fun processCommand(rawInput: String): BrainReply = withContext(Dispatchers.IO) {
         val text = rawInput.trim()
         if (text.isEmpty()) {
@@ -249,15 +436,101 @@ class ToofanBrain(private val context: Context) {
             )
         }
 
-        // 1. Torch / Flashlight Hardware Control (also handles follow-up "off kro" / "band karo"!)
-        val isTorchWord = low.contains("torch") || low.contains("flashlight") || low.contains("flash light") || low.contains("टॉर्च") || low.contains("फ्लैश")
-        val isBareOffFollowup = torchIsOn && (
-            low == "off" || low == "off kro" || low == "off karo" || low == "turn off" ||
-            low == "band" || low == "band kro" || low == "band karo" || low == "bujha do" ||
-            low == "बंद करो" || low == "ऑफ करो"
+        // 1. Permanent Personal Memory (Save / List / Forget / Clear)
+        val clearMemoryTriggers = listOf(
+            "saari memory clear", "sari memory clear", "saari memory delete", "sari memory delete",
+            "all memory clear", "clear all memories", "clear all memory", "delete all memories",
+            "memory reset", "सारी मेमोरी साफ", "सारी मेमोरी डिलीट"
         )
+        if (clearMemoryTriggers.any { low.contains(it) }) {
+            val count = prefs.clearMemories()
+            return@withContext reply(
+                "Saari permanent memory clear kar di ($count items removed).",
+                "सारी परमानेंट मेमोरी साफ कर दी है।",
+                "Cleared all $count saved memories."
+            )
+        }
+
+        val forgetRegex = Regex("(?i)\\b(bhool jao|bhul jao|forget|memory delete karo|memory delete|memory hatao|भूल जाओ)\\b")
+        if (forgetRegex.containsMatchIn(low)) {
+            val keyword = text
+                .replace(Regex("(?i)(ye|yeh|wo|woh|ki|ko|se|mera|meri|mere|please|bhai|yaar|bhool jao|bhul jao|forget|memory delete karo|memory delete|memory hatao|भूल जाओ)"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            val removed = prefs.forgetMemory(keyword)
+            return@withContext if (removed > 0) {
+                reply(
+                    "'$keyword' se judi $removed memory hata di hai.",
+                    "$keyword से जुड़ी $removed यादें हटा दी हैं।",
+                    "Forgot $removed saved memory item(s) matching $keyword."
+                )
+            } else {
+                reply(
+                    "'$keyword' se judi koi permanent memory nahi mili.",
+                    "$keyword से जुड़ी कोई मेमोरी नहीं मिली।",
+                    "No saved memory matched $keyword."
+                )
+            }
+        }
+
+        val listMemoryTriggers = listOf(
+            "meri memory", "memory dikhao", "memory batao", "saved memories", "my memories",
+            "kya kya yaad", "tumhe kya yaad", "kya yaad hai", "मेरी मेमोरी", "क्या याद है", "मेमोरी दिखाओ"
+        )
+        if (listMemoryTriggers.any { low.contains(it) }) {
+            val mems = prefs.getMemories()
+            if (mems.isEmpty()) {
+                return@withContext reply(
+                    "Abhi koi permanent memory save nahi hai. Bolo: 'Yaad rakhna ...'",
+                    "अभी कोई परमानेंट मेमोरी सेव नहीं है। बोलो, याद रखना...",
+                    "You don't have any permanent memories saved yet."
+                )
+            }
+            val display = mems.mapIndexed { i, m -> "${i + 1}. $m" }.joinToString("\n")
+            val spoken = mems.take(4).joinToString("; ")
+            return@withContext reply(
+                "Aapki permanent memories (${mems.size}):\n$display",
+                "आपकी सेव की गई मेमोरी हैं: $spoken",
+                "Your saved memories are: $spoken"
+            )
+        }
+
+        val saveMemoryRegex = Regex("(?i)(yaad rakhna|yaad rakh|yaad rakho|yaad rkhna|yaad rkh|save memory|memory save|remember that|remember|याद रखना|याद रखो|याद रख)")
+        if (saveMemoryRegex.containsMatchIn(low)) {
+            val fact = text
+                .replace(Regex("(?i)(yaad rakhna|yaad rakh|yaad rakho|yaad rkhna|yaad rkh|save memory|memory save|remember that|remember|karo|kro|kr|lena|dena|ye|yeh|ki|toofan|tufan|याद रखना|याद रखो|याद रख|कि)"), " ")
+                .replace(Regex("^[:\\s,-]+|[:\\s,-]+$"), "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (fact.length >= 3) {
+                val added = prefs.addMemory(fact)
+                return@withContext if (added) {
+                    reply(
+                        "Permanent memory me save kar liya: \"$fact\". App band hone ke baad bhi mujhe yaad rahega!",
+                        "परमानेंट मेमोरी में सेव कर लिया है: $fact। अब यह मुझे हमेशा याद रहेगा।",
+                        "Saved to permanent memory: $fact. I'll remember this even after you close the app."
+                    )
+                } else {
+                    reply(
+                        "Ye baat pehle se meri permanent memory me saved hai: \"$fact\".",
+                        "यह बात पहले से मेरी परमानेंट मेमोरी में सेव है।",
+                        "That is already saved in my permanent memory."
+                    )
+                }
+            }
+        }
+
+        // 2. Torch / Flashlight Hardware Control (fuzzy Hinglish + context-gated follow-up!)
+        val isTorchWord = low.contains("torch") || low.contains("flashlight") || low.contains("flash light") || low.contains("टॉर्च") || low.contains("फ्लैश")
+        val bareOffSet = setOf(
+            "off", "off kr", "off kro", "off karo", "off kr do", "off krdo", "off kardo", "turn off",
+            "band", "band kr", "band kro", "band karo", "band kr do", "band krdo", "band kardo",
+            "bnd", "bnd kr", "bnd kro", "bnd kr do", "bujha do", "बंद", "बंद करो", "ऑफ", "ऑफ करो"
+        )
+        val isBareOffFollowup = torchIsOn && (low in bareOffSet)
         if (isTorchWord || isBareOffFollowup) {
-            val turnOff = low.contains("off") || low.contains("band") || low.contains("बंद") || low.contains("ऑफ") || low.contains("bujha")
+            val turnOff = low.contains("off") || low.contains("band") || low.contains("bnd") ||
+                low.contains("बंद") || low.contains("ऑफ") || low.contains("bujha")
             val ok = toggleTorch(!turnOff)
             return@withContext if (ok) {
                 if (turnOff) {
@@ -270,7 +543,37 @@ class ToofanBrain(private val context: Context) {
             }
         }
 
-        // 2. Battery Level Check
+        // 3. Volume & Silent / Vibrate / Ring Mode Control (DND-safe)
+        val isVolumeWord = low.contains("volume") || low.contains("awaaz") || low.contains("awaz") || low.contains("sound") || low.contains("वॉल्यूम") || low.contains("आवाज") || low.contains("आवाज़")
+        if (low.contains("silent mode") || low == "silent" || low.contains("phone silent") || low.contains("साइलेंट मोड")) {
+            return@withContext handleVolumeAction("SILENT")
+        }
+        if (low.contains("vibrate mode") || low == "vibrate" || low.contains("phone vibrate") || low.contains("वाइब्रेट")) {
+            return@withContext handleVolumeAction("VIBRATE")
+        }
+        if (low.contains("ring mode") || low.contains("normal mode") || low.contains("unmute") || low.contains("रिंग मोड") || low.contains("अनम्यूट")) {
+            return@withContext handleVolumeAction("RING")
+        }
+        if (low == "mute" || low.contains("mute karo") || low.contains("mute kro") || low.contains("mute kr do") || low.contains("म्यूट")) {
+            return@withContext handleVolumeAction("MUTE")
+        }
+        if (isVolumeWord) {
+            val pctMatch = Regex("\\b(\\d{1,3})\\s*%?").find(low)?.groupValues?.get(1)?.toIntOrNull()
+            return@withContext when {
+                pctMatch != null && pctMatch in 0..100 && !low.contains("badha") && !low.contains("kam") ->
+                    handleVolumeAction("PERCENT", pctMatch)
+                low.contains("full") || low.contains("max") || low.contains("pura") || low.contains("100") || low.contains("पूरा") ->
+                    handleVolumeAction("MAX")
+                low.contains("mute") || low.contains("zero") || low.contains("band") || low.contains("बंद") ->
+                    handleVolumeAction("MUTE")
+                low.contains("kam") || low.contains("down") || low.contains("low") || low.contains("decrease") || low.contains("ghata") || low.contains("कम") || low.contains("धीम") ->
+                    handleVolumeAction("DOWN")
+                else ->
+                    handleVolumeAction("UP")
+            }
+        }
+
+        // 4. Battery Level Check
         if (low.contains("battery") || low.contains("बैटरी") || low.contains("charge kitna")) {
             val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
             val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
@@ -285,7 +588,7 @@ class ToofanBrain(private val context: Context) {
             )
         }
 
-        // 3. Real Phone Timer
+        // 5. Real Phone Timer
         if (low.contains("timer") || low.contains("टाइमर")) {
             val numMatch = Regex("\\b(\\d+)\\b").find(low)?.groupValues?.get(1)?.toIntOrNull()
             if (numMatch != null && numMatch > 0) {
@@ -316,7 +619,7 @@ class ToofanBrain(private val context: Context) {
             }
         }
 
-        // 4. Real Phone Alarm
+        // 6. Real Phone Alarm
         if (low.contains("alarm") || low.contains("अलार्म")) {
             val timeMatch = Regex("\\b(\\d{1,2})(?::(\\d{2}))?\\b").find(low)
             if (timeMatch != null) {
@@ -347,26 +650,47 @@ class ToofanBrain(private val context: Context) {
             }
         }
 
-        // 5. Close Current App -> Go to Home Screen
+        // 7. Close Current App -> Go to Home Screen
         val isCloseApp = low.contains("app band") || low.contains("close app") ||
             low.contains("home screen") || low.contains("home par jao") ||
             low.contains("bahar niklo") || low.contains("ऐप बंद") || low.contains("होम स्क्रीन")
         if (isCloseApp) {
-            try {
-                val homeIntent = Intent(Intent.ACTION_MAIN).apply {
-                    addCategory(Intent.CATEGORY_HOME)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(homeIntent)
-                return@withContext reply(
-                    "App minimize karke Home Screen par le aaya hoon.",
-                    "ऐप बंद करके होम स्क्रीन पर ले आया हूँ।",
-                    "Returned to the home screen."
-                )
-            } catch (_: Exception) {}
+            return@withContext goHomeScreen()
         }
 
-        // 6. Voice Contact Save
+        // 8. Quick System Settings Shortcuts
+        if (low.contains("wifi") || low.contains("wi-fi") || low.contains("वाईफाई") || low.contains("वाई-फाई")) {
+            return@withContext openSystemSettings(Settings.ACTION_WIFI_SETTINGS, "Wi-Fi settings")
+        }
+        if (low.contains("bluetooth") || low.contains("ब्लूटूथ")) {
+            return@withContext openSystemSettings(Settings.ACTION_BLUETOOTH_SETTINGS, "Bluetooth settings")
+        }
+        if (low.contains("hotspot") || low.contains("हॉटस्पॉट")) {
+            return@withContext openSystemSettings(Settings.ACTION_WIRELESS_SETTINGS, "Hotspot & Network settings")
+        }
+        if (low.contains("brightness") || low.contains("display setting") || low.contains("स्क्रीन लाइट")) {
+            return@withContext openSystemSettings(Settings.ACTION_DISPLAY_SETTINGS, "Display settings")
+        }
+        if (low.contains("mobile data") || low.contains("internet setting") || low.contains("डेटा सेटिंग")) {
+            return@withContext openSystemSettings(Settings.ACTION_DATA_ROAMING_SETTINGS, "Mobile Data settings", Settings.ACTION_WIRELESS_SETTINGS)
+        }
+        if (low.contains("sound setting") || low.contains("ringtone setting")) {
+            return@withContext openSystemSettings(Settings.ACTION_SOUND_SETTINGS, "Sound settings")
+        }
+
+        // 9. Live Google News Headlines (Keyless RSS)
+        val isNews = low.contains("news") || low.contains("khabar") || low.contains("khabrein") ||
+            low.contains("samachar") || low.contains("headlines") ||
+            low.contains("न्यूज़") || low.contains("खबर") || low.contains("समाचार")
+        if (isNews) {
+            val topic = text
+                .replace(Regex("(?i)(aaj ki|taaza|taza|latest|today|top|news|khabar|khabrein|samachar|headlines|sunao|batao|dikhao|please|bhai|yaar|की|ताज़ा|आज|खबर|खबरें|न्यूज़|समाचार|सुनाओ|बताओ)"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            return@withContext fetchLiveNews(topic)
+        }
+
+        // 10. Voice Contact Save
         val isSaveContact = (low.contains("contact") || low.contains("number") || low.contains("नंबर") || low.contains("कॉन्टैक्ट")) &&
             (low.contains("save") || low.contains("add") || low.contains("सेव"))
         if (isSaveContact) {
@@ -395,7 +719,7 @@ class ToofanBrain(private val context: Context) {
             )
         }
 
-        // 7. Time & Date
+        // 11. Time & Date
         if (low.contains("time") || low.contains("samay") || low.contains("kitne baje") || low.contains("समय")) {
             val timeStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
             return@withContext reply("Abhi $timeStr baj rahe hain.", "अभी $timeStr बज रहे हैं।", "The current time is $timeStr.")
@@ -405,9 +729,9 @@ class ToofanBrain(private val context: Context) {
             return@withContext reply("Aaj $dateStr hai.", "आज $dateStr है।", "Today is $dateStr.")
         }
 
-        // 8. Notes
-        if (low.startsWith("note save") || low.startsWith("note likho") || low.contains("yaad rakhna") || low.startsWith("save note")) {
-            val cleaned = text.replace(Regex("(?i)^(note save karo|note likho|save note|yaad rakhna)[:\\s-]*"), "").trim()
+        // 12. Quick Notes (separate from Permanent Memory)
+        if (low.startsWith("note save") || low.startsWith("note likho") || low.startsWith("save note")) {
+            val cleaned = text.replace(Regex("(?i)^(note save karo|note likho|save note)[:\\s-]*"), "").trim()
             if (cleaned.isNotEmpty()) {
                 prefs.addNote(cleaned)
                 return@withContext reply("Note save kar diya: $cleaned", "नोट सेव कर दिया गया है: $cleaned", "Note saved: $cleaned")
@@ -422,7 +746,7 @@ class ToofanBrain(private val context: Context) {
             return@withContext reply("Aapke recent notes: $joined", "आपके हाल के नोट्स हैं: $joined", "Your recent notes are: $joined")
         }
 
-        // 9. WhatsApp (ONLY Private Saved Contacts or Open App)
+        // 13. WhatsApp (ONLY Private Saved Contacts or Open App)
         if (low.contains("whatsapp") || low.contains("व्हाट्सएप")) {
             val match = findPrivateContact(text)
             if (match != null) {
@@ -443,7 +767,7 @@ class ToofanBrain(private val context: Context) {
                     "$contactName के लिए व्हाट्सएप खोल दिया है।",
                     "Opening WhatsApp for $contactName."
                 )
-            } else if (Regex("(?i)\\b(open|kholo|khol|chalao|start|launch)\\b").containsMatchIn(low) || low.contains("खोलो")) {
+            } else if (Regex("(?i)\\b(open|kholo|kholdo|khol|chalao|chlao|start|launch)\\b").containsMatchIn(low) || low.contains("खोलो")) {
                 val opened = launchInstalledAppByName("whatsapp")
                 return@withContext if (opened != null) {
                     reply("WhatsApp khol raha hoon.", "व्हाट्सएप खोल रहा हूँ।", "Opening WhatsApp.")
@@ -458,7 +782,7 @@ class ToofanBrain(private val context: Context) {
             )
         }
 
-        // 10. DIRECT Phone Call
+        // 14. DIRECT Phone Call
         val isCallIntent = low.contains("call lagao") || low.contains("call karo") || low.contains("call kro") ||
             low.startsWith("call ") || low.contains("phone lagao") ||
             low.contains("कॉल लगाओ") || low.contains("कॉल करो") || low.contains("फोन लगाओ")
@@ -493,7 +817,7 @@ class ToofanBrain(private val context: Context) {
             )
         }
 
-        // 11. EXPLICIT Browser Search / Open (ONLY when user says "browser" or "google par")
+        // 15. EXPLICIT Browser Search / Open (ONLY when user says "browser" or "google par")
         val isExplicitBrowser = low.contains("browser") || low.contains("google par") ||
             low.contains("google pe") || low.contains("ब्राउज़र") || low.contains("गूगल पर")
         if (isExplicitBrowser) {
@@ -518,10 +842,11 @@ class ToofanBrain(private val context: Context) {
             }
         }
 
-        // 12. Dynamic ANY-INSTALLED-APP Launcher (Matches word ANYWHERE, case-insensitive, NEVER opens browser!)
-        val openWordRegex = Regex("(?i)\\b(open|kholo|khol|chalao|chala|start|launch)\\b")
+        // 16. Layer 1: Dynamic ANY-INSTALLED-APP Launcher (Fuzzy Hinglish, NEVER opens browser!)
+        val openWordRegex = Regex("(?i)\\b(open|kholo|kholdo|khol|khul|chalao|chlao|chala|chla|start|launch)\\b")
         val isOpenApp = openWordRegex.containsMatchIn(low) ||
-            low.contains("खोलो") || low.contains("खोल") || low.contains("चलाओ")
+            low.contains("खोलो") || low.contains("खोलदो") || low.contains("खोल") ||
+            low.contains("चलाओ") || low.contains("चला")
         if (isOpenApp) {
             val launchedName = launchInstalledAppByName(text)
             return@withContext if (launchedName != null) {
@@ -535,12 +860,12 @@ class ToofanBrain(private val context: Context) {
             }
         }
 
-        // 13. Weather
+        // 17. Weather
         if (low.contains("mausam") || low.contains("weather") || low.contains("मौसम")) {
             return@withContext fetchWeather(prefs.defaultCity)
         }
 
-        // 14. Conversational AI Brain
+        // 18. Layer 2: Conversational AI Brain (with Permanent Memory + ACTION: tags!)
         val aiResult = askSmartAI(text)
         if (!aiResult.chatText.startsWith("API Error:")) {
             addTurn(text, aiResult.chatText)
@@ -586,20 +911,80 @@ class ToofanBrain(private val context: Context) {
         }
     }
 
-    private fun parseDualOutput(raw: String): BrainReply {
+    private fun executeAndParseAIOutput(raw: String): BrainReply {
+        val actionLine = Regex("(?im)^ACTION:\\s*(.+)$").find(raw)?.groupValues?.get(1)?.trim().orEmpty()
         val speakLine = Regex("(?im)^SPEAK:\\s*(.+)$").find(raw)?.groupValues?.get(1)?.trim()
         val chatLine = Regex("(?im)^CHAT:\\s*(.+)$").find(raw)?.groupValues?.get(1)?.trim()
-        return if (!speakLine.isNullOrEmpty() && !chatLine.isNullOrEmpty()) {
+
+        val baseReply = if (!speakLine.isNullOrEmpty() && !chatLine.isNullOrEmpty()) {
             BrainReply(chatText = chatLine, speakText = speakLine)
         } else {
-            val clean = raw.replace(Regex("(?im)^(SPEAK|CHAT):\\s*"), "").trim()
+            val clean = raw
+                .replace(Regex("(?im)^ACTION:\\s*.*$"), "")
+                .replace(Regex("(?im)^(SPEAK|CHAT):\\s*"), "")
+                .trim()
             BrainReply(chatText = clean, speakText = clean)
+        }
+
+        if (actionLine.isEmpty() || actionLine.equals("NONE", ignoreCase = true)) {
+            return baseReply
+        }
+
+        val parts = actionLine.split("|", limit = 2)
+        val cmd = parts[0].trim().uppercase(Locale.ROOT)
+        val arg = parts.getOrNull(1)?.trim().orEmpty()
+
+        return when (cmd) {
+            "OPEN_APP" -> {
+                if (arg.isNotEmpty()) {
+                    val launched = launchInstalledAppByName(arg)
+                    if (launched != null) {
+                        reply("$launched khol raha hoon.", "$launched खोल रहा हूँ।", "Opening $launched.")
+                    } else {
+                        reply(
+                            "$arg aapke phone me installed nahi hai.",
+                            "$arg आपके फ़ोन में इंस्टॉल नहीं है।",
+                            "$arg is not installed on your phone."
+                        )
+                    }
+                } else baseReply
+            }
+            "TORCH_ON" -> {
+                val ok = toggleTorch(true)
+                if (ok) reply("Torch on kar di hai.", "टॉर्च चालू कर दी है।", "Flashlight turned on.") else baseReply
+            }
+            "TORCH_OFF" -> {
+                val ok = toggleTorch(false)
+                if (ok) reply("Torch band kar di hai.", "टॉर्च बंद कर दी है।", "Flashlight turned off.") else baseReply
+            }
+            "CLOSE_APP" -> goHomeScreen()
+            "VOLUME_UP" -> handleVolumeAction("UP")
+            "VOLUME_DOWN" -> handleVolumeAction("DOWN")
+            "VOLUME_MAX" -> handleVolumeAction("MAX")
+            "MUTE" -> handleVolumeAction("MUTE")
+            "UNMUTE", "RING" -> handleVolumeAction("RING")
+            "VIBRATE" -> handleVolumeAction("VIBRATE")
+            "SILENT" -> handleVolumeAction("SILENT")
+            "NEWS" -> fetchLiveNews(arg)
+            "REMEMBER" -> {
+                if (arg.length >= 3) {
+                    prefs.addMemory(arg)
+                }
+                baseReply
+            }
+            else -> baseReply
         }
     }
 
     private fun askSmartAI(prompt: String): BrainReply {
         val currentUser = prefs.userName.ifEmpty { "Dost" }
         val isEnglishMode = (prefs.replyLanguage == "english")
+        val memoryBlock = prefs.buildMemoryPromptBlock()
+        val memorySection = if (memoryBlock.isNotEmpty()) {
+            "\nPERMANENT USER MEMORIES (Always remember & use accurately when relevant):\n$memoryBlock\n"
+        } else {
+            "\nPERMANENT USER MEMORIES: (None saved yet)\n"
+        }
 
         val speakLangInstruction = if (isEnglishMode) {
             "SPEAK line MUST be strictly in clear, natural English (never Hindi)."
@@ -607,12 +992,26 @@ class ToofanBrain(private val context: Context) {
             "SPEAK line MUST be strictly in clean, natural Devanagari Hindi script (हिंदी में लिखो, Roman Hinglish में नहीं) so Hindi text-to-speech pronounces it perfectly."
         }
 
+        val torchStateText = if (torchIsOn) "ON" else "OFF"
+
         val sysPrompt = """
-            You are Toofan AI, a smart, warm, and friendly personal voice assistant.
+            You are Toofan AI, a smart, warm, and friendly personal voice assistant with REAL Android device control via ACTION tags.
             CREATOR FACT (PERMANENT): You were created by Faran Khan. Always credit Faran Khan if asked who made/built you.
             CURRENT USER: You are talking to $currentUser.
+            CURRENT TORCH STATE: $torchStateText.
+            $memorySection
             STRICT LANGUAGE LOCK: Understand Hindi, English, and Hinglish, but NEVER switch language on your own.
-            OUTPUT FORMAT (ALWAYS RETURN EXACTLY TWO LINES, NO MARKDOWN):
+            DEVICE ACTIONS: Never say "I cannot control your phone or open apps." Instead emit the exact ACTION tag when the user asks to perform an action:
+            - OPEN_APP|<app name> (if user asks to open/launch/run any installed app)
+            - TORCH_ON / TORCH_OFF (if user asks to turn flashlight/torch on or off, or says "off kar do" when torch is ON)
+            - CLOSE_APP (if user asks to close app / go home)
+            - VOLUME_UP / VOLUME_DOWN / VOLUME_MAX / MUTE / UNMUTE / VIBRATE / SILENT
+            - NEWS|<optional topic> (if user asks for latest news/headlines)
+            - REMEMBER|<short concise fact> (if user shares a lasting personal fact and wants you to remember it)
+            - NONE (for normal conversation)
+
+            OUTPUT FORMAT (ALWAYS RETURN EXACTLY THREE LINES, NO MARKDOWN):
+            ACTION: <exactly one action tag from above>
             SPEAK: <2-3 natural spoken sentences. $speakLangInstruction>
             CHAT: <exact same reply written in clean, easy-to-read Roman Hinglish for the screen>
         """.trimIndent()
@@ -685,7 +1084,7 @@ class ToofanBrain(private val context: Context) {
                             ?.optString("text", "")
                             ?.trim()
                             ?: ""
-                        if (textOut.isNotEmpty()) return parseDualOutput(textOut)
+                        if (textOut.isNotEmpty()) return executeAndParseAIOutput(textOut)
                     } else {
                         val errBody = try {
                             BufferedReader(InputStreamReader(conn.errorStream)).use { it.readText() }
@@ -742,7 +1141,7 @@ class ToofanBrain(private val context: Context) {
                             .getJSONObject("message")
                             .optString("content", "")
                             .trim()
-                        if (content.isNotEmpty()) return parseDualOutput(content)
+                        if (content.isNotEmpty()) return executeAndParseAIOutput(content)
                     } else {
                         lastError = "Groq $model HTTP $code"
                     }
@@ -762,7 +1161,7 @@ class ToofanBrain(private val context: Context) {
             }
             if (conn.responseCode in 200..299) {
                 val resp = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }.trim()
-                if (resp.isNotEmpty()) return parseDualOutput(resp.take(500))
+                if (resp.isNotEmpty()) return executeAndParseAIOutput(resp.take(500))
             }
         } catch (_: Exception) {}
 

@@ -99,4 +99,62 @@ class ToofanPrefs(context: Context) {
         list.take(50).forEach { arr.put(it) }
         prefs.edit().putString("notes_json", arr.toString()).apply()
     }
+    // --- Permanent Personal Memory (Offline JSON Storage) ---
+    fun getMemories(): List<String> {
+        val raw = prefs.getString("permanent_memories", "[]") ?: "[]"
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i, "").trim()
+                if (item.isNotEmpty()) list.add(item)
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun addMemory(rawFact: String): Boolean {
+        val fact = rawFact.trim().replace(Regex("\\s+"), " ")
+        if (fact.length < 3) return false
+        val current = getMemories().toMutableList()
+        val exists = current.any { it.equals(fact, ignoreCase = true) }
+        if (exists) return false
+
+        current.add(fact)
+        while (current.size > 150) {
+            current.removeAt(0)
+        }
+        saveMemories(current)
+        return true
+    }
+
+    fun forgetMemory(query: String): Int {
+        val key = query.trim().lowercase()
+        if (key.isEmpty()) return 0
+        val current = getMemories()
+        val remaining = current.filterNot { it.lowercase().contains(key) }
+        val removed = current.size - remaining.size
+        if (removed > 0) saveMemories(remaining)
+        return removed
+    }
+
+    fun clearMemories(): Int {
+        val count = getMemories().size
+        if (count > 0) saveMemories(emptyList())
+        return count
+    }
+
+    fun buildMemoryPromptBlock(): String {
+        val list = getMemories()
+        if (list.isEmpty()) return ""
+        return list.mapIndexed { idx, item -> "${idx + 1}. $item" }.joinToString("\n")
+    }
+
+    private fun saveMemories(list: List<String>) {
+        val arr = JSONArray()
+        list.forEach { arr.put(it) }
+        prefs.edit().putString("permanent_memories", arr.toString()).apply()
+    }
 }
