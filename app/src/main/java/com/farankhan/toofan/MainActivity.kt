@@ -74,8 +74,7 @@ class MainActivity : AppCompatActivity() {
         styleGlassPill(etCommand, Color.parseColor("#E616110A"), Color.parseColor("#66FFB703"), 24f)
         styleGlassPill(btnSend, Color.parseColor("#D97706"), Color.parseColor("#FFB703"), 24f)
 
-        // Show your custom startup message on screen immediately!
-        tvChatLog.text = "Toofan: ${ToofanCustomConfig.STARTUP_MESSAGE_CHAT}\n"
+        tvChatLog.text = "Toofan: Haan, bolo kya kaam hai?\n"
 
         ToofanBus.onStatus = { status ->
             runOnUiThread {
@@ -148,7 +147,7 @@ class MainActivity : AppCompatActivity() {
         btnContacts.setOnClickListener { showContactsDialog() }
         btnClearLog.setOnClickListener {
             ToofanBrain.clearMemory()
-            tvChatLog.text = "Toofan: Chat aur memory clear ho gayi hai.\n"
+            tvChatLog.text = "Toofan: Chat aur memory clear ho gayi.\n"
         }
         btnBattery.setOnClickListener {
             try {
@@ -213,13 +212,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun hasAllPermissions(): Boolean {
         val call = ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
-        return hasCorePermissions() && call
+        val readContacts = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        val writeContacts = ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        return hasCorePermissions() && call && readContacts && writeContacts
     }
 
     private fun requestAllPermissions() {
         val list = mutableListOf(
             Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.CALL_PHONE
+            Manifest.permission.CALL_PHONE,
+            Manifest.permission.READ_CONTACTS,
+            Manifest.permission.WRITE_CONTACTS
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             list.add(Manifest.permission.POST_NOTIFICATIONS)
@@ -329,7 +332,7 @@ class MainActivity : AppCompatActivity() {
     private fun showContactsDialog() {
         val contacts = prefs.getContacts()
         val summary = if (contacts.isEmpty()) {
-            "Abhi koi contact saved nahi hai.\nTip: Bolo 'Contact save karo Rahul 9876543210'"
+            "Ab Toofan seedha aapke Phone Contacts se bhi call karta hai!\nTip: Bolo 'Aman ka number save karo 9876543210'"
         } else {
             contacts.entries.joinToString("\n") { "${it.key}: ${it.value}" }
         }
@@ -350,7 +353,7 @@ class MainActivity : AppCompatActivity() {
         layout.addView(etPhone)
 
         AlertDialog.Builder(this)
-            .setTitle("Private Contacts (Call & WhatsApp)")
+            .setTitle("Quick Contacts (Phonebook + Backup)")
             .setView(layout)
             .setPositiveButton("Add Contact") { _, _ ->
                 val n = etName.text.toString().trim()
