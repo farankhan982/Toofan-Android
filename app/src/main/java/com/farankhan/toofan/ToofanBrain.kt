@@ -851,7 +851,32 @@ class ToofanBrain(private val context: Context) {
                 reply("Is phone par torch control nahi ho paya.", "इस फ़ोन पर टॉर्च कंट्रोल नहीं हो पाया।", "Could not control the flashlight on this device.")
             }
         }
+// 2.5. Voice Gender Switch (Male / Female by voice command!)
+        val wantFemaleVoice = low.contains("female voice") || low.contains("girl voice") ||
+            low.contains("ladki ki awaaz") || low.contains("ladki ki awaz") || low.contains("ladki ki awaj") ||
+            low.contains("awaaz female") || low.contains("awaz female") || low.contains("voice female") ||
+            low.contains("फीमेल वॉइस") || low.contains("लड़की की आवाज") || low.contains("लड़की की आवाज़")
+        val wantMaleVoice = !wantFemaleVoice && (low.contains("male voice") || low.contains("boy voice") ||
+            low.contains("ladke ki awaaz") || low.contains("ladke ki awaz") || low.contains("ladke ki awaj") ||
+            low.contains("awaaz male") || low.contains("awaz male") || low.contains("voice male") ||
+            low.contains("मेल वॉइस") || low.contains("लड़के की आवाज") || low.contains("लड़के की आवाज़"))
+        val wantToggleVoice = low.contains("voice change") || low.contains("change voice") ||
+            low.contains("awaaz badlo") || low.contains("awaz badlo") || low.contains("awaj badlo") ||
+            low.contains("आवाज बदलो") || low.contains("आवाज़ बदलो")
 
+        if (wantFemaleVoice || wantMaleVoice || wantToggleVoice) {
+            val newGender = when {
+                wantFemaleVoice -> "female"
+                wantMaleVoice -> "male"
+                else -> if (prefs.voiceGender == "female") "male" else "female"
+            }
+            prefs.voiceGender = newGender
+            return@withContext if (newGender == "female") {
+                reply("Female voice set kar di hai, kaisi lag rahi hai?", "फीमेल वॉइस सेट कर दी है, कैसी लग रही है?", "Switched to female voice, how does it sound?")
+            } else {
+                reply("Male voice set kar di hai, ab kaisi lag rahi hai?", "मेल वॉइस सेट कर दी है, अब कैसी लग रही है?", "Switched to male voice, how does it sound?")
+            }
+        }
         // 3. Direct Screen Brightness Control
         val isBrightnessWord = low.contains("brightness") || low.contains("ब्राइटनेस") ||
             low.contains("screen light") || low.contains("स्क्रीन लाइट") || low.contains("display light")

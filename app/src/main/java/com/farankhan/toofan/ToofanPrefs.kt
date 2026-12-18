@@ -4,15 +4,9 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-// ============================================================
-// YAHAN APNA CUSTOM STARTUP MESSAGE LIKHO (Line 9 & Line 12)
-// ============================================================
 object ToofanCustomConfig {
-    // Line 9: Screen par Chat me dikhne wala message (Hinglish):
-    const val STARTUP_MESSAGE_CHAT = "hello sir! Toofan AI online hai, batao kya kaam krna hai?"
-
-    // Line 12: Toofan ON hote hi jo bolkar sunayega (Hindi ya English):
-    const val STARTUP_MESSAGE_SPEAK = "hello sir! तूफ़ान ए आई ऑनलाइन है, बताइए क्या काम है?"
+    const val STARTUP_MESSAGE_CHAT = "Haan, bolo kya kaam hai?"
+    const val STARTUP_MESSAGE_SPEAK = "हाँ, बोलो क्या काम है?"
 }
 
 class ToofanPrefs(context: Context) {
@@ -22,10 +16,15 @@ class ToofanPrefs(context: Context) {
         get() = prefs.getString("user_name", "") ?: ""
         set(value) = prefs.edit().putString("user_name", value.trim()).apply()
 
-    // Fixed language: "hindi" or "english" (never auto-switches!)
+    // Fixed language: "hindi" or "english"
     var replyLanguage: String
         get() = prefs.getString("reply_language", "hindi") ?: "hindi"
         set(value) = prefs.edit().putString("reply_language", if (value == "english") "english" else "hindi").apply()
+
+    // Voice gender: "male" (default) or "female"
+    var voiceGender: String
+        get() = prefs.getString("voice_gender", "male") ?: "male"
+        set(value) = prefs.edit().putString("voice_gender", if (value == "female") "female" else "male").apply()
 
     var geminiApiKey: String
         get() = prefs.getString("gemini_api_key", "") ?: ""
@@ -99,7 +98,7 @@ class ToofanPrefs(context: Context) {
         list.take(50).forEach { arr.put(it) }
         prefs.edit().putString("notes_json", arr.toString()).apply()
     }
-    // --- Permanent Personal Memory (Offline JSON Storage) ---
+
     fun getMemories(): List<String> {
         val raw = prefs.getString("permanent_memories", "[]") ?: "[]"
         return try {
