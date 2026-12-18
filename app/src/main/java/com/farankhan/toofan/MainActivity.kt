@@ -74,7 +74,7 @@ class MainActivity : AppCompatActivity() {
         styleGlassPill(etCommand, Color.parseColor("#E616110A"), Color.parseColor("#66FFB703"), 24f)
         styleGlassPill(btnSend, Color.parseColor("#D97706"), Color.parseColor("#FFB703"), 24f)
 
-        tvChatLog.text = "Toofan: Haan, bolo kya kaam hai?\n"
+        tvChatLog.text = "Toofan: ${ToofanCustomConfig.STARTUP_MESSAGE_CHAT}\n"
 
         ToofanBus.onStatus = { status ->
             runOnUiThread {
@@ -333,72 +333,6 @@ class MainActivity : AppCompatActivity() {
                 prefs.userName = etUserName.text.toString()
                 prefs.replyLanguage = if (rgLang.checkedRadioButtonId == rbEnglish.id) "english" else "hindi"
                 prefs.voiceGender = if (rgVoice.checkedRadioButtonId == rbFemale.id) "female" else "male"
-                prefs.geminiApiKey = etGemini.text.toString()
-                prefs.groqApiKey = etGroq.text.toString()
-                prefs.defaultCity = etCity.text.toString()
-                prefs.wakeWord = etWake.text.toString()
-                prefs.voiceReplyEnabled = cbVoice.isChecked
-                syncToggleButton()
-                Toast.makeText(this, "Settings saved!", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-        val etUserName = EditText(this).apply {
-            hint = "Your Name (e.g. Faran / Rahul)"
-            setText(prefs.userName)
-        }
-
-        val tvLangLabel = TextView(this).apply {
-            text = "Speaking Language (Fixed):"
-            setPadding(0, 16, 0, 4)
-        }
-        val rbHindi = RadioButton(this).apply { text = "Hindi (Chat in Hinglish)"; id = View.generateViewId() }
-        val rbEnglish = RadioButton(this).apply { text = "English (Chat in Hinglish)"; id = View.generateViewId() }
-        val rgLang = RadioGroup(this).apply {
-            orientation = RadioGroup.VERTICAL
-            addView(rbHindi)
-            addView(rbEnglish)
-            check(if (prefs.replyLanguage == "english") rbEnglish.id else rbHindi.id)
-        }
-
-        val etGemini = EditText(this).apply {
-            hint = "Gemini API Key (AIza...)"
-            setText(prefs.geminiApiKey)
-        }
-        val etGroq = EditText(this).apply {
-            hint = "Groq API Key (Optional - gsk_...)"
-            setText(prefs.groqApiKey)
-        }
-        val etCity = EditText(this).apply {
-            hint = "Default City (e.g. Ambala)"
-            setText(prefs.defaultCity)
-        }
-        val etWake = EditText(this).apply {
-            hint = "Wake Word (e.g. toofan)"
-            setText(prefs.wakeWord)
-        }
-        val cbVoice = CheckBox(this).apply {
-            text = "Voice Reply Enabled (Bolkar jawab do)"
-            isChecked = prefs.voiceReplyEnabled
-        }
-
-        layout.addView(etUserName)
-        layout.addView(tvLangLabel)
-        layout.addView(rgLang)
-        layout.addView(etGemini)
-        layout.addView(etGroq)
-        layout.addView(etCity)
-        layout.addView(etWake)
-        layout.addView(cbVoice)
-
-        AlertDialog.Builder(this)
-            .setTitle("Toofan Settings (Built by Faran Khan)")
-            .setView(layout)
-            .setPositiveButton("Save") { _, _ ->
-                prefs.userName = etUserName.text.toString()
-                prefs.replyLanguage = if (rgLang.checkedRadioButtonId == rbEnglish.id) "english" else "hindi"
                 prefs.geminiApiKey = etGemini.text.toString()
                 prefs.groqApiKey = etGroq.text.toString()
                 prefs.defaultCity = etCity.text.toString()
